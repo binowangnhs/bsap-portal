@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BSAP | Binowang Student Academic Portal</title>
+  <link rel="stylesheet" href="style.css" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body>
+
+  <!-- Top Navigation -->
+  <header class="navbar">
+    <div class="nav-brand">
+      <div class="logo-badge">BSAP</div>
+      <div>
+        <h1>Binowang Student Academic Portal</h1>
+        <p>Grades 7–10 (JHS) &bull; Grades 11–12 (GAS Strand) &bull; DO No. 015, s. 2026</p>
+      </div>
+    </div>
+    <button id="logoutBtn" class="btn-outline hidden" onclick="logout()">Sign Out</button>
+  </header>
+
+  <!-- Login View -->
+  <main id="loginSection" class="container center-box">
+    <div class="card login-card">
+      <h2>Learner Portal Sign In</h2>
+      <p class="subtitle">Enter your 12-digit Learner Reference Number (LRN) and portal password.</p>
+      
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="lrnInput">Learner Reference Number (LRN)</label>
+          <input type="text" id="lrnInput" maxlength="12" pattern="\d{12}" placeholder="e.g. 123456789012" required />
+        </div>
+
+        <div class="form-group">
+          <label for="passwordInput">Password</label>
+          <div class="password-wrapper">
+            <input type="password" id="passwordInput" placeholder="Enter your password" required />
+            <button type="button" id="togglePass" aria-label="Show password">Show</button>
+          </div>
+        </div>
+
+        <div id="errorMsg" class="alert-error hidden"></div>
+
+        <button type="submit" id="loginBtn" class="btn-primary">
+          <span id="btnText">Access Assessment Records</span>
+          <span id="btnSpinner" class="spinner hidden"></span>
+        </button>
+      </form>
+
+      <div class="portal-footer-note">
+        Aligned with <strong>DepEd Order No. 015, s. 2026</strong> Revised Classroom Assessment Guidelines.
+      </div>
+    </div>
+  </main>
+
+  <!-- Dashboard View -->
+  <main id="dashboardSection" class="container hidden">
+    
+    <!-- Learner Profile Banner -->
+    <section class="profile-banner card">
+      <div>
+        <span class="badge-level" id="studentGradeLevel">Grade 12</span>
+        <span class="badge-strand" id="studentStrand">GAS Strand</span>
+        <h2 id="studentName">Student Name</h2>
+        <p class="meta-text">LRN: <strong id="studentLrn">000000000000</strong> &bull; School Year: <strong id="studentSY">2026-2027</strong></p>
+      </div>
+      <div class="summary-cards">
+        <div class="stat-box">
+          <span class="stat-label">General Average</span>
+          <span class="stat-value" id="genAverage">--</span>
+          <span class="stat-desc" id="genDescriptor">Pending</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">DO 15 Recognition Status</span>
+          <span class="stat-value status-text" id="awardStatus">--</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Term Filter & Print Controls -->
+    <section class="controls-bar">
+      <div class="term-tabs" role="tablist">
+        <button class="tab-btn active" data-term="all" onclick="filterTerm('all')">All Terms (SF9 View)</button>
+        <button class="tab-btn" data-term="term1" onclick="filterTerm('term1')">Term 1</button>
+        <button class="tab-btn" data-term="term2" onclick="filterTerm('term2')">Term 2</button>
+        <button class="tab-btn" data-term="term3" onclick="filterTerm('term3')">Term 3</button>
+      </div>
+      <button class="btn-secondary" onclick="window.print()">Print Report Card</button>
+    </section>
+
+    <!-- Grades Table -->
+    <section class="card table-card">
+      <div class="table-responsive">
+        <table id="gradesTable">
+          <thead>
+            <tr>
+              <th>Learning Area / Subject</th>
+              <th class="col-term1">Term 1</th>
+              <th class="col-term2">Term 2</th>
+              <th class="col-term3">Term 3</th>
+              <th>Final Grade</th>
+              <th>DO 015, s. 2026 Descriptor</th>
+              <th>Remarks</th>
+            </tr>
+          </thead>
+          <tbody id="gradesBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- DO 15, s. 2026 Reference Legend -->
+    <section class="card legend-card">
+      <h3>DepEd Order No. 015, s. 2026 Grading Scale &amp; Descriptors</h3>
+      <div class="legend-grid">
+        <div class="legend-item"><span class="pill advancing">90–100</span> <strong>Advancing</strong> — Consistently demonstrates skills; exceeds standards</div>
+        <div class="legend-item"><span class="pill benchmarking">80–89</span> <strong>Benchmarking</strong> — Demonstrates solid understanding; meets standards</div>
+        <div class="legend-item"><span class="pill connecting">75–79</span> <strong>Connecting</strong> — Developing competency; meets minimum passing mark</div>
+        <div class="legend-item"><span class="pill developing">65–74</span> <strong>Developing</strong> — Below expectations; targeted intervention required</div>
+        <div class="legend-item"><span class="pill emerging">0–64</span> <strong>Emerging</strong> — Needs intensive academic support and remediation</div>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
