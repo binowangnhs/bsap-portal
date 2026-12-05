@@ -197,6 +197,11 @@ kbd {
   padding: 5px 4px;
 }
 
+.group-banner-th-t1 { background: #1e3a8a !important; }
+.group-banner-th-t2 { background: #1d4ed8 !important; }
+.group-banner-th-t3 { background: #0f766e !important; }
+.group-banner-th-fin { background: #166534 !important; }
+
 .col-no { width: 28px; text-align: center; color: var(--muted); font-weight: 600; }
 .col-lrn { width: 92px; text-align: center; font-family: monospace; font-size: 11px; }
 .col-name {
@@ -321,13 +326,6 @@ kbd {
 
 .form-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.75rem; }
 .sf1-preview-scroll { max-height: 360px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
-
-.checkbox-row {
-  display: flex; align-items: center; gap: 0.55rem;
-  font-size: 0.84rem; font-weight: 500; color: var(--text);
-  margin-bottom: 1rem; cursor: pointer;
-}
-.checkbox-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary); }
 
 .credential-box {
   background: #f8fafc; border: 1px dashed #2563eb; border-radius: 8px;
