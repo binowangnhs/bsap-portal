@@ -138,7 +138,6 @@
        VIEW 2: SECTION ADVISER A4 CONSOLIDATED ENCODING WORKSPACE
        ========================================================= -->
   <main id="adviserDashboard" class="container a4-sheet-container hidden">
-    <!-- Consolidated Summary Header -->
     <section class="profile-banner card consolidated-header-card">
       <div>
         <div class="school-kicker">BINOWANG NATIONAL HIGH SCHOOL</div>
@@ -162,7 +161,7 @@
           Print A4
         </button>
         <button type="button" class="btn-secondary" onclick="exportConsolidatedExcel()">
-          Export (.xlsx)
+          Export Excel (.xlsx)
         </button>
         <button type="button" id="saveGradesBtn" class="btn-primary save-btn" onclick="saveAdviserGrades()">
           Save &amp; Publish Grades
@@ -180,6 +179,7 @@
           <button type="button" class="tab-btn" data-term="term2" onclick="switchAdviserTerm('term2')">Term 2</button>
           <button type="button" class="tab-btn" data-term="term3" onclick="switchAdviserTerm('term3')">Term 3</button>
           <button type="button" class="tab-btn" data-term="summary" onclick="switchAdviserTerm('summary')">3-Term Final Summary</button>
+          <button type="button" class="tab-btn" data-term="master" onclick="switchAdviserTerm('master')">Google Sheet Master View</button>
         </div>
 
         <div class="toolbar-right-tools">
@@ -362,11 +362,6 @@
             <input type="text" id="regCustomPwd" placeholder="Auto if blank" />
           </div>
         </div>
-
-        <label class="checkbox-row">
-          <input type="checkbox" id="regAutoSubjects" checked />
-          <span>Automatically assign exact DepEd Order No. 015 subjects</span>
-        </label>
 
         <div id="regStatusMsg" class="hidden"></div>
 
