@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BSAP | Binowang Student Academic Portal</title>
   <link rel="stylesheet" href="style.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -15,36 +16,49 @@
       <div class="logo-badge">BSAP</div>
       <div>
         <h1>Binowang Student Academic Portal</h1>
-        <p>Grades 7–10 (JHS) &bull; Grades 11–12 (GAS Strand) &bull; DO No. 015, s. 2026</p>
+        <p>Grades 7–10 (JHS) &bull; Grades 11–12 (GAS) &bull; DepEd Order No. 015, s. 2026</p>
       </div>
     </div>
-    <button id="logoutBtn" class="btn-outline hidden" onclick="logout()">Sign Out</button>
+    <div class="nav-actions">
+      <span id="navRoleBadge" class="role-pill hidden">Student</span>
+      <button id="openPwdModalBtn" class="btn-outline hidden" onclick="togglePasswordModal(true)">Change Password</button>
+      <button id="logoutBtn" class="btn-outline hidden" onclick="logout()">Sign Out</button>
+    </div>
   </header>
 
-  <!-- Login View -->
+  <!-- =========================================================
+       UNIFIED LOGIN VIEW
+       ========================================================= -->
   <main id="loginSection" class="container center-box">
     <div class="card login-card">
-      <h2>Learner Portal Sign In</h2>
-      <p class="subtitle">Enter your 12-digit Learner Reference Number (LRN) and portal password.</p>
-      
+      <h2>Portal Sign In</h2>
+      <p class="subtitle">Select your role and enter your assigned BSAP credentials.</p>
+
+      <!-- Role Selector -->
+      <div class="role-selector" role="tablist">
+        <button type="button" class="role-tab active" data-role="STUDENT" onclick="selectLoginRole('STUDENT')">Student</button>
+        <button type="button" class="role-tab" data-role="ADVISER" onclick="selectLoginRole('ADVISER')">Adviser</button>
+        <button type="button" class="role-tab" data-role="ICT_COORDINATOR" onclick="selectLoginRole('ICT_COORDINATOR')">ICT Coordinator</button>
+      </div>
+
       <form id="loginForm">
         <div class="form-group">
-          <label for="lrnInput">Learner Reference Number (LRN)</label>
-          <input type="text" id="lrnInput" maxlength="12" pattern="\d{12}" placeholder="e.g. 123456789012" required />
+          <label id="userIdLabel" for="userIdInput">Learner Reference Number (LRN)</label>
+          <input type="text" id="userIdInput" placeholder="e.g. 123456789012" required />
         </div>
 
         <div class="form-group">
           <label for="passwordInput">Password</label>
           <div class="password-wrapper">
             <input type="password" id="passwordInput" placeholder="Enter your password" required />
-            <button type="button" id="togglePass" aria-label="Show password">Show</button>
+            <button type="button" id="togglePass">Show</button>
           </div>
         </div>
 
         <div id="errorMsg" class="alert-error hidden"></div>
 
         <button type="submit" id="loginBtn" class="btn-primary">
-          <span id="btnText">Access Assessment Records</span>
+          <span id="btnText">Sign In to Student Portal</span>
           <span id="btnSpinner" class="spinner hidden"></span>
         </button>
       </form>
@@ -55,14 +69,14 @@
     </div>
   </main>
 
-  <!-- Dashboard View -->
-  <main id="dashboardSection" class="container hidden">
-    
-    <!-- Learner Profile Banner -->
+  <!-- =========================================================
+       VIEW 1: STUDENT DASHBOARD
+       ========================================================= -->
+  <main id="studentDashboard" class="container hidden">
     <section class="profile-banner card">
       <div>
         <span class="badge-level" id="studentGradeLevel">Grade 12</span>
-        <span class="badge-strand" id="studentStrand">GAS Strand</span>
+        <span class="badge-strand" id="studentSection">Zeus (GAS)</span>
         <h2 id="studentName">Student Name</h2>
         <p class="meta-text">LRN: <strong id="studentLrn">000000000000</strong> &bull; School Year: <strong id="studentSY">2026-2027</strong></p>
       </div>
@@ -79,21 +93,19 @@
       </div>
     </section>
 
-    <!-- Interactive Term Filter & Print Controls -->
     <section class="controls-bar">
-      <div class="term-tabs" role="tablist">
-        <button class="tab-btn active" data-term="all" onclick="filterTerm('all')">All Terms (SF9 View)</button>
-        <button class="tab-btn" data-term="term1" onclick="filterTerm('term1')">Term 1</button>
-        <button class="tab-btn" data-term="term2" onclick="filterTerm('term2')">Term 2</button>
-        <button class="tab-btn" data-term="term3" onclick="filterTerm('term3')">Term 3</button>
+      <div class="term-tabs">
+        <button class="tab-btn active" data-term="all" onclick="filterStudentTerm('all')">All Terms (SF9 View)</button>
+        <button class="tab-btn" data-term="term1" onclick="filterStudentTerm('term1')">Term 1</button>
+        <button class="tab-btn" data-term="term2" onclick="filterStudentTerm('term2')">Term 2</button>
+        <button class="tab-btn" data-term="term3" onclick="filterStudentTerm('term3')">Term 3</button>
       </div>
       <button class="btn-secondary" onclick="window.print()">Print Report Card</button>
     </section>
 
-    <!-- Grades Table -->
-    <section class="card table-card">
+    <section class="card">
       <div class="table-responsive">
-        <table id="gradesTable">
+        <table>
           <thead>
             <tr>
               <th>Learning Area / Subject</th>
@@ -105,24 +117,265 @@
               <th>Remarks</th>
             </tr>
           </thead>
-          <tbody id="gradesBody"></tbody>
+          <tbody id="studentGradesBody"></tbody>
         </table>
       </div>
     </section>
 
-    <!-- DO 15, s. 2026 Reference Legend -->
     <section class="card legend-card">
       <h3>DepEd Order No. 015, s. 2026 Grading Scale &amp; Descriptors</h3>
       <div class="legend-grid">
-        <div class="legend-item"><span class="pill advancing">90–100</span> <strong>Advancing</strong> — Consistently demonstrates skills; exceeds standards</div>
-        <div class="legend-item"><span class="pill benchmarking">80–89</span> <strong>Benchmarking</strong> — Demonstrates solid understanding; meets standards</div>
-        <div class="legend-item"><span class="pill connecting">75–79</span> <strong>Connecting</strong> — Developing competency; meets minimum passing mark</div>
-        <div class="legend-item"><span class="pill developing">65–74</span> <strong>Developing</strong> — Below expectations; targeted intervention required</div>
-        <div class="legend-item"><span class="pill emerging">0–64</span> <strong>Emerging</strong> — Needs intensive academic support and remediation</div>
+        <div><span class="pill advancing">90–100</span> <strong>Advancing</strong> — Exceeds standards</div>
+        <div><span class="pill benchmarking">80–89</span> <strong>Benchmarking</strong> — Meets standards competently</div>
+        <div><span class="pill connecting">75–79</span> <strong>Connecting</strong> — Meets minimum expectations</div>
+        <div><span class="pill developing">65–74</span> <strong>Developing</strong> — Intervention required</div>
+        <div><span class="pill emerging">0–64</span> <strong>Emerging</strong> — Intensive remediation required</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       VIEW 2: SECTION ADVISER GRADE ENCODING WORKSPACE
+       ========================================================= -->
+  <main id="adviserDashboard" class="container hidden">
+    <section class="profile-banner card">
+      <div>
+        <span class="badge-level" id="advGradeBadge">Grade 7</span>
+        <span class="badge-strand" id="advSectionBadge">Ruby</span>
+        <h2 id="advName">Adviser Name</h2>
+        <p class="meta-text">Adviser ID: <strong id="advIdDisplay">ADV-G7RUBY</strong> &bull; Enrolled Learners: <strong id="advStudentCount">0</strong></p>
+      </div>
+      <div class="adviser-actions">
+        <button type="button" class="btn-secondary" onclick="toggleRegisterModal(true)">+ Register New Student</button>
+        <button type="button" class="btn-secondary" onclick="initSectionSubjects()">+ Auto-Load DepEd Subjects</button>
+        <button type="button" id="saveGradesBtn" class="btn-primary save-btn" onclick="saveAdviserGrades()">Save &amp; Publish Grades</button>
       </div>
     </section>
 
+    <div id="adviserAlert" class="hidden"></div>
+
+    <!-- Filters & Add Custom Subject -->
+    <section class="card filter-panel">
+      <div class="filter-row">
+        <div class="filter-group">
+          <label for="advStudentFilter">Filter by Student</label>
+          <select id="advStudentFilter" onchange="renderAdviserTable()">
+            <option value="ALL">All Students in Section</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label for="advTermFilter">Active Encoding Term</label>
+          <select id="advTermFilter" onchange="renderAdviserTable()">
+            <option value="ALL">All Terms (Term 1, 2 &amp; 3)</option>
+            <option value="TERM1">Term 1 Only</option>
+            <option value="TERM2">Term 2 Only</option>
+            <option value="TERM3">Term 3 Only</option>
+          </select>
+        </div>
+        <form id="addSubjectForm" class="add-subject-inline">
+          <div>
+            <label for="newSubjStudent">Add Subject to Student</label>
+            <select id="newSubjStudent" required></select>
+          </div>
+          <div>
+            <label for="newSubjName">Subject Title</label>
+            <input type="text" id="newSubjName" placeholder="e.g. Science 7" required />
+          </div>
+          <button type="submit" class="btn-secondary add-subj-btn">+ Add</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Editable Grade Sheet -->
+    <section class="card">
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Learner Name &amp; LRN</th>
+              <th>Learning Area / Subject</th>
+              <th class="adv-col-t1">Term 1</th>
+              <th class="adv-col-t2">Term 2</th>
+              <th class="adv-col-t3">Term 3</th>
+              <th>Computed Final</th>
+              <th>DO 015 Descriptor</th>
+            </tr>
+          </thead>
+          <tbody id="adviserGradesBody"></tbody>
+        </table>
+      </div>
+    </section>
   </main>
+
+  <!-- =========================================================
+       VIEW 3: ICT COORDINATOR MONITORING DASHBOARD
+       ========================================================= -->
+  <main id="ictDashboard" class="container hidden">
+    <section class="profile-banner card">
+      <div>
+        <span class="badge-level">ICT Monitoring &amp; Telemetry</span>
+        <span class="badge-strand">Grades 7–10 &amp; Grades 11–12 GAS</span>
+        <h2 id="ictName">Binowang ICT Coordinator</h2>
+        <p class="meta-text">Real-time grade encoding compliance across all 11 school sections (DO No. 015, s. 2026)</p>
+      </div>
+      <div class="summary-cards">
+        <div class="stat-box">
+          <span class="stat-label">Encoded Completely</span>
+          <span class="stat-value text-green" id="ictCompleteCount">0 / 11</span>
+          <span class="stat-desc">Sections 100% Complete</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Partially Encoded</span>
+          <span class="stat-value text-amber" id="ictPartialCount">0 / 11</span>
+          <span class="stat-desc">In Progress</span>
+        </div>
+        <div class="stat-box">
+          <span class="stat-label">Not Encoded Yet</span>
+          <span class="stat-value text-red" id="ictEmptyCount">0 / 11</span>
+          <span class="stat-desc">0 Grades Submitted</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Charts Grid -->
+    <section class="charts-grid">
+      <div class="card chart-card">
+        <h3>Encoding Completion (%) per Grade Level &amp; Term</h3>
+        <p class="chart-sub">Comparison of Term 1, Term 2, and Term 3 submission rates from Grade 7 to Grade 12</p>
+        <div class="canvas-wrapper">
+          <canvas id="gradeLevelBarChart"></canvas>
+        </div>
+      </div>
+      <div class="card chart-card">
+        <h3>Section Status Breakdown (All 11 Sections)</h3>
+        <p class="chart-sub">Proportion of sections Encoded Completely vs. Partially vs. Not Encoded Yet</p>
+        <div class="canvas-wrapper">
+          <canvas id="statusDoughnutChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Grade Level Filter & Section Compliance Table -->
+    <section class="card">
+      <div class="table-header-bar">
+        <div>
+          <h3>Section Encoding Status Matrix</h3>
+          <p class="chart-sub">Privacy-compliant compliance tracker (individual student grades are hidden)</p>
+        </div>
+        <select id="ictGradeFilter" class="grade-select" onchange="renderICTTable()">
+          <option value="ALL">All Grade Levels (Grades 7–12)</option>
+          <option value="Grade 7">Grade 7 (Ruby, Diamond)</option>
+          <option value="Grade 8">Grade 8 (Galileo, Einstein)</option>
+          <option value="Grade 9">Grade 9 (Agila, Kalaw)</option>
+          <option value="Grade 10">Grade 10 (Datu Bago)</option>
+          <option value="Grade 11">Grade 11 GAS (Scorpio, Aquarius)</option>
+          <option value="Grade 12">Grade 12 GAS (Zeus, Posiedon)</option>
+        </select>
+      </div>
+
+      <div class="table-responsive">
+        <table>
+          <thead>
+            <tr>
+              <th>Grade Level</th>
+              <th>Section</th>
+              <th>Assigned Adviser</th>
+              <th>Enrolled</th>
+              <th>Term 1</th>
+              <th>Term 2</th>
+              <th>Term 3</th>
+              <th>Overall Progress</th>
+              <th>Monitoring Status</th>
+            </tr>
+          </thead>
+          <tbody id="ictMonitoringBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- =========================================================
+       MODAL 1: CHANGE PASSWORD (STUDENTS)
+       ========================================================= -->
+  <div id="passwordModal" class="modal-backdrop hidden">
+    <div class="card modal-card">
+      <h3>Change Portal Password</h3>
+      <p class="subtitle">Choose a new password with at least 6 characters.</p>
+      <form id="changePasswordForm">
+        <div class="form-group">
+          <label for="curPwd">Current Password</label>
+          <input type="password" id="curPwd" required />
+        </div>
+        <div class="form-group">
+          <label for="newPwd">New Password</label>
+          <input type="password" id="newPwd" minlength="6" required />
+        </div>
+        <div class="form-group">
+          <label for="confirmPwd">Confirm New Password</label>
+          <input type="password" id="confirmPwd" minlength="6" required />
+        </div>
+        <div id="pwdStatusMsg" class="hidden"></div>
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="togglePasswordModal(false)">Cancel</button>
+          <button type="submit" id="savePwdBtn" class="btn-primary">Update Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 2: REGISTER NEW STUDENT (SECTION ADVISERS)
+       ========================================================= -->
+  <div id="registerStudentModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-wide">
+      <h3>Register Learner to Section</h3>
+      <p class="subtitle">Enrolling directly into <strong id="regTargetSectionLabel">Grade 7 - Ruby</strong></p>
+
+      <form id="registerStudentForm">
+        <div class="form-group">
+          <label for="regLrn">12-Digit Learner Reference Number (LRN)</label>
+          <input type="text" id="regLrn" maxlength="12" pattern="\d{12}" placeholder="e.g. 123456789099" required />
+        </div>
+
+        <div class="form-group">
+          <label for="regFullName">Learner Full Name (Last Name, First Name M.I.)</label>
+          <input type="text" id="regFullName" placeholder="e.g. Reyes, Gabriel A." required />
+        </div>
+
+        <div class="form-row-2">
+          <div class="form-group">
+            <label for="regSchoolYear">School Year</label>
+            <input type="text" id="regSchoolYear" value="2026-2027" required />
+          </div>
+          <div class="form-group">
+            <label for="regCustomPwd">Initial Password (Optional)</label>
+            <input type="text" id="regCustomPwd" placeholder="Auto-generated if blank" />
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="regAutoSubjects" checked />
+          <span>Automatically assign standard DepEd Order No. 015 subjects</span>
+        </label>
+
+        <div id="regStatusMsg" class="hidden"></div>
+
+        <!-- Generated Credential Slip -->
+        <div id="regCredentialBox" class="credential-box hidden">
+          <div class="cred-header">
+            <span>Learner Portal Credentials Ready</span>
+            <button type="button" class="btn-copy" onclick="copyNewStudentCredentials()">Copy Slip</button>
+          </div>
+          <p id="credDetailsText"></p>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="toggleRegisterModal(false)">Close</button>
+          <button type="submit" id="regSubmitBtn" class="btn-primary">Register Learner</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>
