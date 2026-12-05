@@ -8,19 +8,24 @@ let sessionAuth = null;
 let studentGrades = [];
 let currentStudentLrn = "";
 
-// Adviser State
+// Adviser Consolidated Matrix State
 let currentAdviserMeta = null;
 let adviserRoster = [];
 let adviserRecords = [];
-let pendingEdits = {};
+let adviserSubjects = [];
+let activeAdviserTerm = "term1"; // 'term1' | 'term2' | 'term3' | 'summary'
+let pendingEdits = {}; // Key: `${lrn}|${subject}` -> { rowIndex, lrn, subject, term1, term2, term3 }
 let lastGeneratedCredText = "";
+let parsedSF1Candidates = [];
 
 // ICT Coordinator State
 let ictMonitoringData = null;
 let barChartInstance = null;
 let doughnutChartInstance = null;
 
-// Switch Login Role Tab
+/* =========================================================
+   LOGIN & ROLE ROUTING
+   ========================================================= */
 function selectLoginRole(role) {
   activeRole = role;
   document.querySelectorAll(".role-tab").forEach(btn => {
@@ -38,7 +43,7 @@ function selectLoginRole(role) {
     btnText.textContent = "Sign In to Student Portal";
   } else if (role === "ADVISER") {
     label.textContent = "Section Adviser ID";
-    input.placeholder = "e.g. ADV-G7RUBY or ADV-G12ZEUS";
+    input.placeholder = "e.g. ADV-G9KALAW or ADV-G7RUBY";
     btnText.textContent = "Sign In to Adviser Encoding Workspace";
   } else {
     label.textContent = "ICT Coordinator ID";
@@ -47,7 +52,6 @@ function selectLoginRole(role) {
   }
 }
 
-// Toggle Password Visibility
 document.getElementById("togglePass").addEventListener("click", () => {
   const pwd = document.getElementById("passwordInput");
   const btn = document.getElementById("togglePass");
@@ -55,7 +59,6 @@ document.getElementById("togglePass").addEventListener("click", () => {
   btn.textContent = pwd.type === "password" ? "Show" : "Hide";
 });
 
-// Unified Login Handler
 document.getElementById("loginForm").addEventListener("submit", async (e) => {
   e.preventDefault();
   const userId = document.getElementById("userIdInput").value.trim();
@@ -106,11 +109,11 @@ function routeToDashboard(data) {
 }
 
 /* =========================================================
-   1. STUDENT DASHBOARD LOGIC
+   DEPED ORDER NO. 015, S. 2026 DESCRIPTOR ENGINE
    ========================================================= */
 function getDO15Descriptor(grade) {
   if (grade === null || grade === "" || isNaN(grade)) {
-    return { label: "In Progress", css: "", remark: "Pending" };
+    return { label: "—", css: "", remark: "Pending" };
   }
   const num = Number(grade);
   if (num >= 90) return { label: "Advancing", css: "advancing", remark: "Passed" };
@@ -120,6 +123,9 @@ function getDO15Descriptor(grade) {
   return { label: "Emerging", css: "emerging", remark: "For Intervention" };
 }
 
+/* =========================================================
+   1. STUDENT DASHBOARD LOGIC
+   ========================================================= */
 function renderStudentDashboard(data) {
   const { student, grades } = data;
   studentGrades = grades;
@@ -182,7 +188,7 @@ function renderStudentTable(activeTerm) {
       <td class="col-term2">${item.term2 ?? "—"}</td>
       <td class="col-term3">${item.term3 ?? "—"}</td>
       <td><strong>${item.finalGrade ?? "—"}</strong></td>
-      <td><span class="pill ${desc.css}">${desc.label}</span></td>
+      <td>${desc.css ? `<span class="pill ${desc.css}">${desc.label}</span>` : "—"}</td>
       <td>${desc.remark}</td>
     `;
     tbody.appendChild(tr);
@@ -202,93 +208,313 @@ function filterStudentTerm(term) {
 }
 
 /* =========================================================
-   2. SECTION ADVISER WORKSPACE LOGIC
+   2. SECTION ADVISER CONSOLIDATED MATRIX & KEYBOARD GUIDE
    ========================================================= */
 function renderAdviserDashboard(data) {
-  const { adviser, roster, records } = data;
+  const { adviser, roster, records, defaultSubjects } = data;
   currentAdviserMeta = adviser;
-  adviserRoster = roster;
-  adviserRecords = records;
+  adviserRoster = roster || [];
+  adviserRecords = records || [];
   pendingEdits = {};
 
-  document.getElementById("adviserDashboard").classList.remove("hidden");
-  document.getElementById("advGradeBadge").textContent = adviser.gradeLevel;
-  document.getElementById("advSectionBadge").textContent = adviser.section;
-  document.getElementById("advName").textContent = adviser.fullName;
-  document.getElementById("advIdDisplay").textContent = adviser.userId;
-  document.getElementById("advStudentCount").textContent = roster.length;
-
-  const filterSelect = document.getElementById("advStudentFilter");
-  const addSelect = document.getElementById("newSubjStudent");
-  filterSelect.innerHTML = `<option value="ALL">All Students in Section (${roster.length})</option>`;
-  addSelect.innerHTML = "";
-
-  roster.forEach(st => {
-    filterSelect.innerHTML += `<option value="${st.lrn}">${st.fullName} (${st.lrn})</option>`;
-    addSelect.innerHTML += `<option value="${st.lrn}">${st.fullName}</option>`;
+  // Build ordered subject columns (Standard DepEd subjects + any custom section subjects)
+  const baseSubjects = defaultSubjects || [];
+  const recordSubjects = [...new Set(adviserRecords.map(r => r.subject))];
+  adviserSubjects = [...baseSubjects];
+  recordSubjects.forEach(s => {
+    if (!adviserSubjects.some(existing => existing.toLowerCase() === s.toLowerCase())) {
+      adviserSubjects.push(s);
+    }
   });
 
-  renderAdviserTable();
+  document.getElementById("adviserDashboard").classList.remove("hidden");
+  document.getElementById("advGradeSectionLabel").textContent =
+    `${adviser.gradeLevel} - ${adviser.section.toUpperCase()}`;
+  document.getElementById("advName").textContent = adviser.fullName.toUpperCase();
+  document.getElementById("advIdDisplay").textContent = adviser.userId;
+  document.getElementById("advStudentCount").textContent = adviserRoster.length;
+
+  updateConsolidatedHeaderTitle();
+  renderConsolidatedMatrix();
 }
 
-function renderAdviserTable() {
-  const tbody = document.getElementById("adviserGradesBody");
-  const selectedLrn = document.getElementById("advStudentFilter").value;
-  const termView = document.getElementById("advTermFilter").value;
-  tbody.innerHTML = "";
+function updateConsolidatedHeaderTitle() {
+  const termLabels = {
+    term1: "TERM 1",
+    term2: "TERM 2",
+    term3: "TERM 3",
+    summary: "FINAL SUMMARY (ALL TERMS)"
+  };
+  const sy = adviserRoster[0]?.schoolYear || "2026-2027";
+  document.getElementById("consolidatedTitle").textContent =
+    `CONSOLIDATED SUMMARY OF GRADES — ${termLabels[activeAdviserTerm]} — S.Y. ${sy}`;
+}
 
-  const filtered = adviserRecords.filter(r => selectedLrn === "ALL" || r.lrn === selectedLrn);
+function switchAdviserTerm(term) {
+  activeAdviserTerm = term;
+  document.querySelectorAll("#adviserDashboard .tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.term === term);
+  });
+  updateConsolidatedHeaderTitle();
+  renderConsolidatedMatrix();
+}
 
-  if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#64748b;padding:2rem;">No subject grade rows found. Click <strong>+ Register New Student</strong> or <strong>+ Auto-Load DepEd Subjects</strong> above.</td></tr>`;
+function renderConsolidatedMatrix() {
+  const thead = document.getElementById("matrixThead");
+  const tbody = document.getElementById("matrixTbody");
+  const tfoot = document.getElementById("matrixTfoot");
+  const query = document.getElementById("advSearchInput").value.trim().toLowerCase();
+
+  // Build lookup map: `${lrn}|${subject.toLowerCase()}` -> record
+  const recMap = {};
+  adviserRecords.forEach(r => {
+    recMap[`${r.lrn}|${r.subject.toLowerCase()}`] = r;
+  });
+
+  // Render Table Headers
+  let headHtml = `<tr>
+    <th class="sticky-no">No.</th>
+    <th class="sticky-lrn">Learner LRN</th>
+    <th class="sticky-name">Learner Complete Name</th>`;
+
+  adviserSubjects.forEach((subj, cIdx) => {
+    headHtml += `<th data-col="${cIdx}">${subj}</th>`;
+  });
+
+  headHtml += `
+    <th>General Average</th>
+    <th>Descriptor</th>
+  </tr>`;
+  thead.innerHTML = headHtml;
+
+  // Filter roster by search query
+  const filteredRoster = adviserRoster.filter(st =>
+    st.fullName.toLowerCase().includes(query) || st.lrn.includes(query)
+  );
+
+  if (filteredRoster.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${adviserSubjects.length + 5}" style="text-align:center;padding:2.2rem;color:#64748b;">
+      No learners enrolled in this section yet. Click <strong>Import School Form 1 (SF1)</strong> or <strong>+ Add Student</strong> above.
+    </td></tr>`;
+    tfoot.innerHTML = "";
     return;
   }
 
-  filtered.forEach(rec => {
-    const edited = pendingEdits[rec.rowIndex] || rec;
-    const computedFinal = computeRowFinal(edited.term1, edited.term2, edited.term3);
-    const desc = getDO15Descriptor(computedFinal);
+  // Group into MALE LEARNERS and FEMALE LEARNERS sorted alphabetically
+  const males = filteredRoster
+    .filter(s => (s.sex || "").toLowerCase() === "male")
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const females = filteredRoster
+    .filter(s => (s.sex || "").toLowerCase() !== "male")
+    .sort((a, b) => a.fullName.localeCompare(b.fullName));
 
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-      <td><strong>${rec.studentName}</strong><br><small style="color:#64748b">${rec.lrn}</small></td>
-      <td>${rec.subject}</td>
-      <td class="adv-col-t1"><input type="number" min="0" max="100" class="grade-input ${pendingEdits[rec.rowIndex] ? "modified" : ""}" value="${edited.term1}" onchange="onGradeInput(${rec.rowIndex}, 'term1', this.value)" /></td>
-      <td class="adv-col-t2"><input type="number" min="0" max="100" class="grade-input ${pendingEdits[rec.rowIndex] ? "modified" : ""}" value="${edited.term2}" onchange="onGradeInput(${rec.rowIndex}, 'term2', this.value)" /></td>
-      <td class="adv-col-t3"><input type="number" min="0" max="100" class="grade-input ${pendingEdits[rec.rowIndex] ? "modified" : ""}" value="${edited.term3}" onchange="onGradeInput(${rec.rowIndex}, 'term3', this.value)" /></td>
-      <td id="final-cell-${rec.rowIndex}"><strong>${computedFinal !== "" ? computedFinal : "—"}</strong></td>
-      <td id="desc-cell-${rec.rowIndex}"><span class="pill ${desc.css}">${desc.label}</span></td>
-    `;
-    tbody.appendChild(tr);
-  });
+  let bodyHtml = "";
+  let visualRowIndex = 0;
+  const allStudentAverages = [];
 
-  document.querySelectorAll(".adv-col-t1").forEach(el => el.style.display = (termView === "ALL" || termView === "TERM1") ? "" : "none");
-  document.querySelectorAll(".adv-col-t2").forEach(el => el.style.display = (termView === "ALL" || termView === "TERM2") ? "" : "none");
-  document.querySelectorAll(".adv-col-t3").forEach(el => el.style.display = (termView === "ALL" || termView === "TERM3") ? "" : "none");
+  const renderGroup = (groupTitle, studentsList) => {
+    if (studentsList.length === 0) return;
+    bodyHtml += `<tr class="sex-banner-row"><td colspan="${adviserSubjects.length + 5}">${groupTitle} (${studentsList.length})</td></tr>`;
+
+    studentsList.forEach((st, idx) => {
+      const rIdx = visualRowIndex++;
+      bodyHtml += `<tr data-row="${rIdx}" data-lrn="${st.lrn}">
+        <td class="sticky-no">${idx + 1}</td>
+        <td class="sticky-lrn">${st.lrn}</td>
+        <td class="sticky-name">${st.fullName}</td>`;
+
+      const rowScores = [];
+
+      adviserSubjects.forEach((subj, cIdx) => {
+        const key = `${st.lrn}|${subj.toLowerCase()}`;
+        const pending = pendingEdits[key];
+        const baseRec = recMap[key] || { rowIndex: 0, lrn: st.lrn, subject: subj, term1: "", term2: "", term3: "", finalGrade: "" };
+        const effective = pending || baseRec;
+
+        if (activeAdviserTerm === "summary") {
+          const fin = computeThreeTermFinal(effective.term1, effective.term2, effective.term3);
+          if (fin !== "") rowScores.push(fin);
+          bodyHtml += `<td data-col="${cIdx}" style="text-align:center;font-weight:700;">${fin !== "" ? fin : "—"}</td>`;
+        } else {
+          const val = effective[activeAdviserTerm] !== undefined ? effective[activeAdviserTerm] : "";
+          if (val !== "" && !isNaN(val)) rowScores.push(Number(val));
+          const isMod = Boolean(pending);
+
+          bodyHtml += `<td data-col="${cIdx}" style="text-align:center;">
+            <input type="number" min="0" max="100"
+              class="matrix-grade-input ${isMod ? "modified" : ""}"
+              data-row="${rIdx}"
+              data-col="${cIdx}"
+              data-lrn="${st.lrn}"
+              data-student="${escapeHtml(st.fullName)}"
+              data-subject="${escapeHtml(subj)}"
+              data-rowindex="${baseRec.rowIndex || 0}"
+              value="${val}"
+              onfocus="handleCellFocus(this)"
+              onkeydown="handleMatrixKeydown(event, this)"
+              oninput="handleMatrixInput(this)" />
+          </td>`;
+        }
+      });
+
+      const genAvg = rowScores.length > 0
+        ? Math.round(rowScores.reduce((a, b) => a + b, 0) / rowScores.length)
+        : "";
+      if (genAvg !== "") allStudentAverages.push(genAvg);
+      const desc = getDO15Descriptor(genAvg);
+
+      bodyHtml += `
+        <td id="row-avg-${st.lrn}" style="text-align:center;font-weight:800;">${genAvg !== "" ? genAvg : "—"}</td>
+        <td id="row-desc-${st.lrn}" style="text-align:center;">${desc.css ? `<span class="pill ${desc.css}">${desc.label}</span>` : "—"}</td>
+      </tr>`;
+    });
+  };
+
+  renderGroup("MALE LEARNERS", males);
+  renderGroup("FEMALE LEARNERS", females);
+  tbody.innerHTML = bodyHtml;
+
+  // Footer: SECTION GENERAL AVERAGE
+  const sectionAvg = allStudentAverages.length > 0
+    ? (allStudentAverages.reduce((a, b) => a + b, 0) / allStudentAverages.length).toFixed(2)
+    : "—";
+  tfoot.innerHTML = `<tr>
+    <td colspan="${adviserSubjects.length + 3}" style="text-align:right;">SECTION GENERAL AVERAGE:</td>
+    <td id="sectionGenAvgCell" style="text-align:center;font-size:0.95rem;">${sectionAvg}</td>
+    <td></td>
+  </tr>`;
 }
 
-function onGradeInput(rowIndex, field, rawVal) {
-  const original = adviserRecords.find(r => r.rowIndex === rowIndex);
-  if (!pendingEdits[rowIndex]) {
-    pendingEdits[rowIndex] = {
-      rowIndex,
-      term1: original.term1,
-      term2: original.term2,
-      term3: original.term3
+/* =========================================================
+   CROSSHAIR GUIDE HIGHLIGHT & KEYBOARD ARROW/ENTER NAVIGATION
+   ========================================================= */
+function handleCellFocus(inputEl) {
+  const rowIdx = inputEl.dataset.row;
+  const colIdx = inputEl.dataset.col;
+  const studentName = inputEl.dataset.student;
+  const subjectName = inputEl.dataset.subject;
+
+  // Clear previous highlights
+  document.querySelectorAll("#consolidatedMatrixTable .active-row").forEach(el => el.classList.remove("active-row"));
+  document.querySelectorAll("#consolidatedMatrixTable .active-col").forEach(el => el.classList.remove("active-col"));
+
+  // Highlight active row & active column header + cells
+  const tr = inputEl.closest("tr");
+  if (tr) tr.classList.add("active-row");
+  document.querySelectorAll(`#consolidatedMatrixTable [data-col="${colIdx}"]`).forEach(el => el.classList.add("active-col"));
+
+  // Update active coordinate guide badge
+  const termName = activeAdviserTerm.toUpperCase().replace("TERM", "Term ");
+  document.getElementById("activeCellIndicator").innerHTML =
+    `Encoding: <span>${studentName}</span> &rarr; <u>${subjectName}</u> (${termName})`;
+
+  // Select value so typing overwrites smoothly
+  setTimeout(() => inputEl.select(), 0);
+}
+
+function handleMatrixKeydown(e, inputEl) {
+  const r = Number(inputEl.dataset.row);
+  const c = Number(inputEl.dataset.col);
+  const maxCol = adviserSubjects.length - 1;
+
+  if (e.key === "ArrowRight" || (e.key === "Enter" && !e.shiftKey)) {
+    e.preventDefault();
+    if (c < maxCol) {
+      focusMatrixCell(r, c + 1);
+    } else {
+      // Wrap to first subject of next student row
+      focusMatrixCell(r + 1, 0);
+    }
+  } else if (e.key === "ArrowLeft" || (e.key === "Enter" && e.shiftKey)) {
+    e.preventDefault();
+    if (c > 0) {
+      focusMatrixCell(r, c - 1);
+    } else if (r > 0) {
+      focusMatrixCell(r - 1, maxCol);
+    }
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    focusMatrixCell(r + 1, c);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    focusMatrixCell(r - 1, c);
+  }
+}
+
+function focusMatrixCell(targetRow, targetCol) {
+  const nextInput = document.querySelector(
+    `.matrix-grade-input[data-row="${targetRow}"][data-col="${targetCol}"]`
+  );
+  if (nextInput) {
+    nextInput.focus();
+    nextInput.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
+function handleMatrixInput(inputEl) {
+  const lrn = inputEl.dataset.lrn;
+  const subject = inputEl.dataset.subject;
+  const rowIndex = Number(inputEl.dataset.rowindex || 0);
+  const key = `${lrn}|${subject.toLowerCase()}`;
+
+  if (!pendingEdits[key]) {
+    const existing = adviserRecords.find(
+      r => r.lrn === lrn && r.subject.toLowerCase() === subject.toLowerCase()
+    );
+    pendingEdits[key] = {
+      rowIndex: existing ? existing.rowIndex : rowIndex,
+      lrn,
+      subject,
+      term1: existing ? existing.term1 : "",
+      term2: existing ? existing.term2 : "",
+      term3: existing ? existing.term3 : ""
     };
   }
-  const cleanVal = rawVal === "" ? "" : Math.max(0, Math.min(100, Math.round(Number(rawVal))));
-  pendingEdits[rowIndex][field] = cleanVal;
 
-  const entry = pendingEdits[rowIndex];
-  const finalVal = computeRowFinal(entry.term1, entry.term2, entry.term3);
-  const desc = getDO15Descriptor(finalVal);
+  let raw = inputEl.value;
+  if (raw !== "") {
+    let num = Math.round(Number(raw));
+    if (num > 100) { num = 100; inputEl.value = 100; }
+    if (num < 0) { num = 0; inputEl.value = 0; }
+    pendingEdits[key][activeAdviserTerm] = num;
+  } else {
+    pendingEdits[key][activeAdviserTerm] = "";
+  }
 
-  document.getElementById(`final-cell-${rowIndex}`).innerHTML = `<strong>${finalVal !== "" ? finalVal : "—"}</strong>`;
-  document.getElementById(`desc-cell-${rowIndex}`).innerHTML = `<span class="pill ${desc.css}">${desc.label}</span>`;
+  inputEl.classList.add("modified");
+  recalculateRowAndSectionAverage(lrn);
 }
 
-function computeRowFinal(t1, t2, t3) {
+function recalculateRowAndSectionAverage(lrn) {
+  const tr = document.querySelector(`#matrixTbody tr[data-lrn="${lrn}"]`);
+  if (!tr) return;
+
+  const inputs = Array.from(tr.querySelectorAll(".matrix-grade-input"));
+  const scores = inputs.map(inp => inp.value).filter(v => v !== "" && !isNaN(v)).map(Number);
+
+  const avg = scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : "";
+  const desc = getDO15Descriptor(avg);
+
+  const avgCell = document.getElementById(`row-avg-${lrn}`);
+  const descCell = document.getElementById(`row-desc-${lrn}`);
+  if (avgCell) avgCell.textContent = avg !== "" ? avg : "—";
+  if (descCell) descCell.innerHTML = desc.css ? `<span class="pill ${desc.css}">${desc.label}</span>` : "—";
+
+  // Recalculate Section General Average
+  const allAvgs = [];
+  document.querySelectorAll('[id^="row-avg-"]').forEach(cell => {
+    const val = Number(cell.textContent);
+    if (!isNaN(val) && cell.textContent !== "—") allAvgs.push(val);
+  });
+  const secCell = document.getElementById("sectionGenAvgCell");
+  if (secCell) {
+    secCell.textContent = allAvgs.length > 0
+      ? (allAvgs.reduce((a, b) => a + b, 0) / allAvgs.length).toFixed(2)
+      : "—";
+  }
+}
+
+function computeThreeTermFinal(t1, t2, t3) {
   if (t1 === "" || t2 === "" || t3 === "" || t1 === null || t2 === null || t3 === null) return "";
   return Math.round((Number(t1) + Number(t2) + Number(t3)) / 3);
 }
@@ -296,13 +522,13 @@ function computeRowFinal(t1, t2, t3) {
 async function saveAdviserGrades() {
   const updates = Object.values(pendingEdits);
   if (updates.length === 0) {
-    showAdviserAlert("No grade changes to save.", "alert-success");
+    showAdviserAlert("No unsaved grade changes detected.", "alert-success");
     return;
   }
 
   const btn = document.getElementById("saveGradesBtn");
   btn.disabled = true;
-  btn.textContent = "Saving to Google Sheet...";
+  btn.textContent = "Saving & Publishing...";
 
   try {
     const res = await fetch(API_URL, {
@@ -316,10 +542,12 @@ async function saveAdviserGrades() {
     });
     const result = await res.json();
     if (result.status === "success") {
-      adviserRoster = result.roster;
-      adviserRecords = result.records;
-      pendingEdits = {};
-      renderAdviserTable();
+      renderAdviserDashboard({
+        adviser: currentAdviserMeta,
+        roster: result.roster,
+        records: result.records,
+        defaultSubjects: result.defaultSubjects
+      });
       showAdviserAlert(result.message, "alert-success");
     } else {
       showAdviserAlert(result.message, "alert-error");
@@ -332,63 +560,278 @@ async function saveAdviserGrades() {
   }
 }
 
-document.getElementById("addSubjectForm").addEventListener("submit", async (e) => {
+document.getElementById("addSubjectColForm").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const lrn = document.getElementById("newSubjStudent").value;
-  const subject = document.getElementById("newSubjName").value.trim();
-  if (!lrn || !subject) return;
+  const subject = document.getElementById("newSubjectColName").value.trim();
+  if (!subject) return;
 
   try {
     const res = await fetch(API_URL, {
       method: "POST",
       body: JSON.stringify({
-        action: "addStudentSubject",
+        action: "addSubjectColumn",
         userId: sessionAuth.userId,
         password: sessionAuth.password,
-        lrn,
         subject
       })
     });
     const result = await res.json();
     if (result.status === "success") {
-      document.getElementById("newSubjName").value = "";
-      adviserRecords = result.records;
-      renderAdviserTable();
+      document.getElementById("newSubjectColName").value = "";
+      renderAdviserDashboard({
+        adviser: currentAdviserMeta,
+        roster: result.roster,
+        records: result.records,
+        defaultSubjects: result.defaultSubjects
+      });
       showAdviserAlert(result.message, "alert-success");
     } else {
       showAdviserAlert(result.message, "alert-error");
     }
   } catch (err) {
-    showAdviserAlert("Unable to add subject.", "alert-error");
+    showAdviserAlert("Unable to add subject column.", "alert-error");
   }
 });
 
-async function initSectionSubjects() {
-  showAdviserAlert("Initializing standard DepEd subjects for your section...", "alert-success");
+/* =========================================================
+   SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER
+   ========================================================= */
+function handleSF1FileSelected(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const workbook = XLSX.read(data, { type: "array" });
+      const candidates = extractLearnersFromSF1Workbook(workbook);
+
+      if (candidates.length === 0) {
+        showAdviserAlert("Could not detect 12-digit LRNs and Learner Names in the selected file. Check that it is a valid SF1 or Class List.", "alert-error");
+        return;
+      }
+
+      parsedSF1Candidates = candidates;
+      openSF1PreviewModal(candidates);
+    } catch (err) {
+      showAdviserAlert("Error reading SF1 spreadsheet: " + err.message, "alert-error");
+    } finally {
+      event.target.value = "";
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+/**
+ * Smart SF1 Parser: Supports Official LIS SF1 exports (separated or combined Name columns)
+ * as well as Consolidated Grade Sheets grouped by MALE LEARNERS / FEMALE LEARNERS.
+ */
+function extractLearnersFromSF1Workbook(workbook) {
+  const existingLrns = new Set(adviserRoster.map(r => r.lrn));
+  const found = [];
+  const seenInFile = new Set();
+
+  workbook.SheetNames.forEach(sheetName => {
+    const ws = workbook.Sheets[sheetName];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+
+    let lrnCol = -1;
+    let fullNameCol = -1;
+    let lastNameCol = -1;
+    let firstNameCol = -1;
+    let midNameCol = -1;
+    let sexCol = -1;
+    let currentSectionSex = "Male";
+
+    // Scan header rows to identify columns
+    for (let r = 0; r < Math.min(rows.length, 25); r++) {
+      const rowStrs = rows[r].map(c => String(c || "").trim().toLowerCase());
+      const foundLrnIdx = rowStrs.findIndex(h => h === "lrn" || h.includes("learner lrn") || h.includes("reference number"));
+      if (foundLrnIdx !== -1) {
+        lrnCol = foundLrnIdx;
+        fullNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && (h.includes("complete name") || h.includes("learner's name") || h === "name" || h.includes("student name")));
+        lastNameCol = rowStrs.findIndex(h => h.includes("last name") || h === "surname");
+        firstNameCol = rowStrs.findIndex(h => h.includes("first name") || h === "given name");
+        midNameCol = rowStrs.findIndex(h => h.includes("middle name"));
+        sexCol = rowStrs.findIndex(h => h === "sex" || h === "gender");
+        break;
+      }
+    }
+
+    // Parse learner rows
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      const joinedText = row.map(c => String(c || "").trim()).join(" ").toUpperCase();
+
+      if (joinedText.includes("FEMALE LEARNERS") || joinedText.startsWith("FEMALE")) {
+        currentSectionSex = "Female";
+        continue;
+      }
+      if (joinedText.includes("MALE LEARNERS") || joinedText.startsWith("MALE")) {
+        currentSectionSex = "Male";
+        continue;
+      }
+
+      // Locate 12-digit LRN in the row
+      let lrnVal = "";
+      let detectedLrnCol = lrnCol;
+      if (lrnCol !== -1) {
+        const digits = String(row[lrnCol] || "").replace(/\D/g, "");
+        if (/^\d{12}$/.test(digits)) lrnVal = digits;
+      } else {
+        for (let c = 0; c < row.length; c++) {
+          const digits = String(row[c] || "").replace(/\D/g, "");
+          if (/^\d{12}$/.test(digits)) {
+            lrnVal = digits;
+            detectedLrnCol = c;
+            break;
+          }
+        }
+      }
+
+      if (!lrnVal || seenInFile.has(lrnVal)) continue;
+
+      // Extract Full Name
+      let fullName = "";
+      if (lastNameCol !== -1 && firstNameCol !== -1) {
+        const ln = String(row[lastNameCol] || "").trim();
+        const fn = String(row[firstNameCol] || "").trim();
+        const mn = midNameCol !== -1 ? String(row[midNameCol] || "").trim() : "";
+        if (ln || fn) fullName = `${ln}, ${fn}${mn ? " " + mn : ""}`.trim();
+      } else if (fullNameCol !== -1) {
+        fullName = String(row[fullNameCol] || "").trim();
+      } else if (detectedLrnCol !== -1 && row[detectedLrnCol + 1]) {
+        fullName = String(row[detectedLrnCol + 1] || "").trim();
+      }
+
+      if (!fullName || fullName.length < 3 || /^\d+$/.test(fullName)) continue;
+
+      // Extract Sex
+      let sex = currentSectionSex;
+      if (sexCol !== -1 && row[sexCol]) {
+        const rawS = String(row[sexCol]).trim().toUpperCase();
+        if (rawS.startsWith("F")) sex = "Female";
+        else if (rawS.startsWith("M")) sex = "Male";
+      }
+
+      seenInFile.add(lrnVal);
+      found.push({
+        lrn: lrnVal,
+        fullName: fullName.toUpperCase(),
+        sex,
+        alreadyEnrolled: existingLrns.has(lrnVal)
+      });
+    }
+  });
+
+  return found;
+}
+
+function openSF1PreviewModal(candidates) {
+  const modal = document.getElementById("sf1ImportModal");
+  const tbody = document.getElementById("sf1PreviewBody");
+  const statusBox = document.getElementById("sf1ImportStatus");
+  statusBox.classList.add("hidden");
+
+  const newCount = candidates.filter(c => !c.alreadyEnrolled).length;
+  const maleCount = candidates.filter(c => c.sex === "Male").length;
+  const femaleCount = candidates.filter(c => c.sex === "Female").length;
+
+  document.getElementById("sf1SummarySubtitle").innerHTML =
+    `Found <strong>${candidates.length}</strong> learners (${maleCount} Male, ${femaleCount} Female) — <strong>${newCount}</strong> new to import into <strong>${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}</strong>.`;
+
+  tbody.innerHTML = candidates.map((c, idx) => `
+    <tr>
+      <td><input type="checkbox" class="sf1-row-cb" data-idx="${idx}" ${c.alreadyEnrolled ? "disabled" : "checked"} /></td>
+      <td>${idx + 1}</td>
+      <td style="font-family:monospace;">${c.lrn}</td>
+      <td><strong>${c.fullName}</strong></td>
+      <td>${c.sex}</td>
+      <td>${c.alreadyEnrolled
+        ? '<span class="pill connecting">Already Enrolled</span>'
+        : '<span class="pill advancing">Ready to Import</span>'}</td>
+    </tr>
+  `).join("");
+
+  modal.classList.remove("hidden");
+}
+
+function toggleAllSF1Rows(checked) {
+  document.querySelectorAll(".sf1-row-cb:not(:disabled)").forEach(cb => cb.checked = checked);
+}
+
+function closeSF1Modal() {
+  document.getElementById("sf1ImportModal").classList.add("hidden");
+}
+
+async function confirmSF1Import() {
+  const selected = [];
+  document.querySelectorAll(".sf1-row-cb:checked").forEach(cb => {
+    selected.push(parsedSF1Candidates[Number(cb.dataset.idx)]);
+  });
+
+  const statusBox = document.getElementById("sf1ImportStatus");
+  if (selected.length === 0) {
+    statusBox.className = "alert-error";
+    statusBox.textContent = "Please select at least one new learner to import.";
+    return;
+  }
+
+  const btn = document.getElementById("confirmSF1Btn");
+  btn.disabled = true;
+  btn.textContent = `Importing ${selected.length} Learners...`;
+
   try {
     const res = await fetch(API_URL, {
       method: "POST",
       body: JSON.stringify({
-        action: "initSectionSubjects",
+        action: "bulkImportStudents",
         userId: sessionAuth.userId,
-        password: sessionAuth.password
+        password: sessionAuth.password,
+        learners: selected,
+        schoolYear: "2026-2027"
       })
     });
     const result = await res.json();
+
     if (result.status === "success") {
-      adviserRecords = result.records;
-      renderAdviserTable();
+      closeSF1Modal();
+      renderAdviserDashboard({
+        adviser: currentAdviserMeta,
+        roster: result.roster,
+        records: result.records,
+        defaultSubjects: result.defaultSubjects
+      });
       showAdviserAlert(result.message, "alert-success");
     } else {
-      showAdviserAlert(result.message, "alert-error");
+      statusBox.className = "alert-error";
+      statusBox.textContent = result.message;
     }
   } catch (err) {
-    showAdviserAlert("Error initializing subjects.", "alert-error");
+    statusBox.className = "alert-error";
+    statusBox.textContent = "Network error during SF1 import.";
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Import Selected Learners";
   }
 }
 
 /* =========================================================
-   REGISTER NEW STUDENT MODAL LOGIC (SECTION ADVISERS)
+   EXPORT CONSOLIDATED EXCEL (.XLSX)
+   ========================================================= */
+function exportConsolidatedExcel() {
+  if (!currentAdviserMeta) return;
+  const table = document.getElementById("consolidatedMatrixTable");
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.table_to_sheet(table);
+  const sheetName = `${currentAdviserMeta.section.toUpperCase()} - ${activeAdviserTerm.toUpperCase()}`.slice(0, 31);
+  XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  XLSX.writeFile(wb, `Consolidated_Grades_${currentAdviserMeta.section}_${activeAdviserTerm.toUpperCase()}_2026-2027.xlsx`);
+}
+
+/* =========================================================
+   ADD SINGLE STUDENT MODAL (TRANSFEREES / MISSING)
    ========================================================= */
 function toggleRegisterModal(show) {
   const modal = document.getElementById("registerStudentModal");
@@ -414,6 +857,7 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
   e.preventDefault();
   const lrn = document.getElementById("regLrn").value.trim();
   const fullName = document.getElementById("regFullName").value.trim();
+  const sex = document.getElementById("regSex").value;
   const schoolYear = document.getElementById("regSchoolYear").value.trim();
   const customPassword = document.getElementById("regCustomPwd").value.trim();
   const autoInitSubjects = document.getElementById("regAutoSubjects").checked;
@@ -425,7 +869,7 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
   statusBox.classList.add("hidden");
   credBox.classList.add("hidden");
   submitBtn.disabled = true;
-  submitBtn.textContent = "Enrolling Learner...";
+  submitBtn.textContent = "Adding Learner...";
 
   try {
     const res = await fetch(API_URL, {
@@ -436,6 +880,7 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
         password: sessionAuth.password,
         lrn,
         fullName,
+        sex,
         schoolYear,
         customPassword,
         autoInitSubjects
@@ -447,7 +892,8 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
       renderAdviserDashboard({
         adviser: currentAdviserMeta,
         roster: result.roster,
-        records: result.records
+        records: result.records,
+        defaultSubjects: result.defaultSubjects
       });
 
       statusBox.className = "alert-success";
@@ -475,10 +921,10 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
     }
   } catch (err) {
     statusBox.className = "alert-error";
-    statusBox.textContent = "Network error while registering student.";
+    statusBox.textContent = "Network error while adding student.";
   } finally {
     submitBtn.disabled = false;
-    submitBtn.textContent = "Register Learner";
+    submitBtn.textContent = "Add Learner";
   }
 });
 
@@ -496,7 +942,7 @@ function showAdviserAlert(msg, cssClass) {
   box.className = cssClass;
   box.textContent = msg;
   box.classList.remove("hidden");
-  setTimeout(() => box.classList.add("hidden"), 4500);
+  setTimeout(() => box.classList.add("hidden"), 5000);
 }
 
 /* =========================================================
@@ -542,9 +988,7 @@ function renderICTCharts(gradeSummary, statusCounts) {
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      scales: {
-        y: { beginAtZero: true, max: 100, ticks: { callback: val => val + "%" } }
-      }
+      scales: { y: { beginAtZero: true, max: 100, ticks: { callback: val => val + "%" } } }
     }
   });
 
@@ -635,6 +1079,14 @@ function togglePasswordModal(show) {
   document.getElementById("pwdStatusMsg").classList.add("hidden");
   modal.classList.toggle("hidden", !show);
   if (!show) document.getElementById("changePasswordForm").reset();
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 function setLoading(isLoading) {
