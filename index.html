@@ -135,9 +135,9 @@
   </main>
 
   <!-- =========================================================
-       VIEW 2: SECTION ADVISER CONSOLIDATED ENCODING WORKSPACE
+       VIEW 2: SECTION ADVISER A4 CONSOLIDATED ENCODING WORKSPACE
        ========================================================= -->
-  <main id="adviserDashboard" class="container wide-container hidden">
+  <main id="adviserDashboard" class="container a4-sheet-container hidden">
     <!-- Consolidated Summary Header -->
     <section class="profile-banner card consolidated-header-card">
       <div>
@@ -150,7 +150,7 @@
         </p>
       </div>
 
-      <div class="adviser-actions">
+      <div class="adviser-actions no-print">
         <input type="file" id="sf1FileInput" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleSF1FileSelected(event)" />
         <button type="button" class="btn-sf1" onclick="document.getElementById('sf1FileInput').click()">
           Import School Form 1 (SF1)
@@ -158,8 +158,11 @@
         <button type="button" class="btn-secondary" onclick="toggleRegisterModal(true)">
           + Add Student
         </button>
+        <button type="button" class="btn-secondary" onclick="window.print()">
+          Print A4
+        </button>
         <button type="button" class="btn-secondary" onclick="exportConsolidatedExcel()">
-          Export Excel (.xlsx)
+          Export (.xlsx)
         </button>
         <button type="button" id="saveGradesBtn" class="btn-primary save-btn" onclick="saveAdviserGrades()">
           Save &amp; Publish Grades
@@ -167,10 +170,10 @@
       </div>
     </section>
 
-    <div id="adviserAlert" class="hidden"></div>
+    <div id="adviserAlert" class="hidden no-print"></div>
 
-    <!-- Term Switcher, Search & Add Subject Column -->
-    <section class="card filter-panel">
+    <!-- Term Switcher & Search -->
+    <section class="card filter-panel no-print">
       <div class="toolbar-flex">
         <div class="term-tabs" role="tablist">
           <button type="button" class="tab-btn active" data-term="term1" onclick="switchAdviserTerm('term1')">Term 1</button>
@@ -181,10 +184,6 @@
 
         <div class="toolbar-right-tools">
           <input type="text" id="advSearchInput" class="search-box" placeholder="Search learner name or LRN..." oninput="renderConsolidatedMatrix()" />
-          <form id="addSubjectColForm" class="inline-subj-form">
-            <input type="text" id="newSubjectColName" placeholder="New Subject Column..." required />
-            <button type="submit" class="btn-secondary">+ Subject</button>
-          </form>
         </div>
       </div>
 
@@ -201,9 +200,9 @@
       </div>
     </section>
 
-    <!-- Consolidated Grade Matrix Table -->
+    <!-- A4 Consolidated Grade Matrix Table (Unfrozen Panes, Font Size 11) -->
     <section class="card matrix-card">
-      <div class="table-responsive matrix-scroll">
+      <div class="table-responsive">
         <table id="consolidatedMatrixTable" class="consolidated-table">
           <thead id="matrixThead"></thead>
           <tbody id="matrixTbody"></tbody>
@@ -366,7 +365,7 @@
 
         <label class="checkbox-row">
           <input type="checkbox" id="regAutoSubjects" checked />
-          <span>Automatically assign standard DepEd Order No. 015 subjects</span>
+          <span>Automatically assign exact DepEd Order No. 015 subjects</span>
         </label>
 
         <div id="regStatusMsg" class="hidden"></div>
@@ -388,7 +387,46 @@
   </div>
 
   <!-- =========================================================
-       MODAL 3: SCHOOL FORM 1 (SF1) IMPORT PREVIEW
+       MODAL 3: EDIT STUDENT LRN & NAME (ADVISERS)
+       ========================================================= -->
+  <div id="editStudentModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-wide">
+      <h3>Edit Learner LRN &amp; Name</h3>
+      <p class="subtitle">Updating record in <strong id="editSectionLabel">Grade 9 - Kalaw</strong></p>
+
+      <form id="editStudentForm">
+        <input type="hidden" id="editOldLrn" />
+
+        <div class="form-group">
+          <label for="editNewLrn">12-Digit Learner Reference Number (LRN)</label>
+          <input type="text" id="editNewLrn" maxlength="12" pattern="\d{12}" required />
+        </div>
+
+        <div class="form-group">
+          <label for="editFullName">Learner Complete Name (LAST NAME, FIRST NAME M.I.)</label>
+          <input type="text" id="editFullName" required />
+        </div>
+
+        <div class="form-group">
+          <label for="editSex">Sex</label>
+          <select id="editSex" required>
+            <option value="Male">Male</option>
+            <option value="Female">Female</option>
+          </select>
+        </div>
+
+        <div id="editStatusMsg" class="hidden"></div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-secondary" onclick="closeEditStudentModal()">Cancel</button>
+          <button type="submit" id="editSubmitBtn" class="btn-primary">Save Learner Details</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 4: SCHOOL FORM 1 (SF1) IMPORT PREVIEW
        ========================================================= -->
   <div id="sf1ImportModal" class="modal-backdrop hidden">
     <div class="card modal-card modal-xl">
