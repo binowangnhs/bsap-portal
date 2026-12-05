@@ -13,7 +13,7 @@ let currentAdviserMeta = null;
 let adviserRoster = [];
 let adviserRecords = [];
 let adviserSubjects = [];
-let activeAdviserTerm = "term1"; // 'term1' | 'term2' | 'term3' | 'summary'
+let activeAdviserTerm = "term1"; // 'term1' | 'term2' | 'term3' | 'summary' | 'master'
 let pendingEdits = {};
 let lastGeneratedCredText = "";
 let parsedSF1Candidates = [];
@@ -208,7 +208,7 @@ function filterStudentTerm(term) {
 }
 
 /* =========================================================
-   2. SECTION ADVISER A4 CONSOLIDATED MATRIX (EXACT DEPED SUBJECTS)
+   2. SECTION ADVISER A4 CONSOLIDATED MATRIX (MATCHES GOOGLE SHEET)
    ========================================================= */
 function getExactDepEdSubjects(gradeLevel) {
   const isSHS = gradeLevel === "Grade 11" || gradeLevel === "Grade 12";
@@ -245,7 +245,6 @@ function renderAdviserDashboard(data) {
   adviserRecords = records || [];
   pendingEdits = {};
 
-  // Strictly lock to the exact 8 DepEd prescribed subjects for the grade level
   adviserSubjects = (defaultSubjects && defaultSubjects.length > 0)
     ? defaultSubjects
     : getExactDepEdSubjects(adviser.gradeLevel);
@@ -266,7 +265,8 @@ function updateConsolidatedHeaderTitle() {
     term1: "TERM 1",
     term2: "TERM 2",
     term3: "TERM 3",
-    summary: "FINAL SUMMARY (ALL TERMS)"
+    summary: "FINAL SUMMARY (ALL TERMS)",
+    master: "CONSOLIDATED MASTER SHEET (TERMS 1–3 & FINAL)"
   };
   const sy = adviserRoster[0]?.schoolYear || "2026-2027";
   document.getElementById("consolidatedTitle").textContent =
@@ -293,7 +293,95 @@ function renderConsolidatedMatrix() {
     recMap[`${r.lrn}|${r.subject.toLowerCase()}`] = r;
   });
 
-  // Render Table Headers
+  const filteredRoster = adviserRoster.filter(st =>
+    st.fullName.toLowerCase().includes(query) || st.lrn.includes(query)
+  );
+
+  // ==========================================================
+  // MODE A: GOOGLE SHEET MASTER VIEW (ALL TERMS + FINAL SIDE-BY-SIDE)
+  // ==========================================================
+  if (activeAdviserTerm === "master") {
+    let headHtml = `
+      <tr>
+        <th colspan="3" style="background:#0f172a;">LEARNER PROFILE</th>
+        <th colspan="9" class="group-banner-th-t1">TERM 1 GRADES</th>
+        <th colspan="9" class="group-banner-th-t2">TERM 2 GRADES</th>
+        <th colspan="9" class="group-banner-th-t3">TERM 3 GRADES</th>
+        <th colspan="10" class="group-banner-th-fin">FINAL CONSOLIDATED RATING (DO 015, S. 2026)</th>
+      </tr>
+      <tr>
+        <th class="col-no">No.</th>
+        <th class="col-lrn">LRN</th>
+        <th class="col-name">Learner Complete Name</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T1 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T2 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T3 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th class="col-avg">Final Ave</th><th class="col-desc">Descriptor</th>
+      </tr>`;
+    thead.innerHTML = headHtml;
+
+    if (filteredRoster.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="40" style="text-align:center;padding:1.8rem;color:#64748b;font-size:12px;">No learners enrolled yet.</td></tr>`;
+      tfoot.innerHTML = "";
+      return;
+    }
+
+    const males = filteredRoster.filter(s => (s.sex || "").toLowerCase() === "male").sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const females = filteredRoster.filter(s => (s.sex || "").toLowerCase() !== "male").sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+    let bodyHtml = "";
+    const renderMasterGroup = (title, list) => {
+      if (list.length === 0) return;
+      bodyHtml += `<tr class="sex-banner-row"><td colspan="40">${title} (${list.length})</td></tr>`;
+      list.forEach((st, idx) => {
+        const t1Scores = [], t2Scores = [], t3Scores = [], finScores = [];
+        let t1Cells = "", t2Cells = "", t3Cells = "", finCells = "";
+
+        adviserSubjects.forEach(subj => {
+          const key = `${st.lrn}|${subj.toLowerCase()}`;
+          const eff = pendingEdits[key] || recMap[key] || { term1: "", term2: "", term3: "" };
+          const fin = computeThreeTermFinal(eff.term1, eff.term2, eff.term3);
+
+          if (eff.term1 !== "" && !isNaN(eff.term1)) t1Scores.push(Number(eff.term1));
+          if (eff.term2 !== "" && !isNaN(eff.term2)) t2Scores.push(Number(eff.term2));
+          if (eff.term3 !== "" && !isNaN(eff.term3)) t3Scores.push(Number(eff.term3));
+          if (fin !== "") finScores.push(fin);
+
+          t1Cells += `<td style="text-align:center;">${eff.term1 !== "" ? eff.term1 : "—"}</td>`;
+          t2Cells += `<td style="text-align:center;">${eff.term2 !== "" ? eff.term2 : "—"}</td>`;
+          t3Cells += `<td style="text-align:center;">${eff.term3 !== "" ? eff.term3 : "—"}</td>`;
+          finCells += `<td style="text-align:center;font-weight:700;background:#f0fdf4;">${fin !== "" ? fin : "—"}</td>`;
+        });
+
+        const avg1 = t1Scores.length ? Math.round(t1Scores.reduce((a, b) => a + b, 0) / t1Scores.length) : "—";
+        const avg2 = t2Scores.length ? Math.round(t2Scores.reduce((a, b) => a + b, 0) / t2Scores.length) : "—";
+        const avg3 = t3Scores.length ? Math.round(t3Scores.reduce((a, b) => a + b, 0) / t3Scores.length) : "—";
+        const avgFin = finScores.length ? Math.round(finScores.reduce((a, b) => a + b, 0) / finScores.length) : "";
+        const desc = getDO15Descriptor(avgFin);
+
+        bodyHtml += `<tr>
+          <td class="col-no">${idx + 1}</td>
+          <td class="col-lrn">${st.lrn}</td>
+          <td class="col-name">${escapeHtml(st.fullName)}</td>
+          ${t1Cells}<td style="text-align:center;font-weight:700;background:#f8fafc;">${avg1}</td>
+          ${t2Cells}<td style="text-align:center;font-weight:700;background:#f8fafc;">${avg2}</td>
+          ${t3Cells}<td style="text-align:center;font-weight:700;background:#f8fafc;">${avg3}</td>
+          ${finCells}<td class="col-avg" style="background:#f0fdf4;">${avgFin !== "" ? avgFin : "—"}</td>
+          <td class="col-desc">${desc.css ? `<span class="pill ${desc.css}">${desc.label}</span>` : "—"}</td>
+        </tr>`;
+      });
+    };
+
+    renderMasterGroup("MALE LEARNERS", males);
+    renderMasterGroup("FEMALE LEARNERS", females);
+    tbody.innerHTML = bodyHtml;
+    tfoot.innerHTML = "";
+    return;
+  }
+
+  // ==========================================================
+  // MODE B: SINGLE-TERM / SUMMARY A4 ENCODING MATRIX
+  // ==========================================================
   let headHtml = `<tr>
     <th class="col-no">No.</th>
     <th class="col-lrn">LRN</th>
@@ -309,10 +397,6 @@ function renderConsolidatedMatrix() {
     <th class="col-actions no-print">Manage</th>
   </tr>`;
   thead.innerHTML = headHtml;
-
-  const filteredRoster = adviserRoster.filter(st =>
-    st.fullName.toLowerCase().includes(query) || st.lrn.includes(query)
-  );
 
   if (filteredRoster.length === 0) {
     tbody.innerHTML = `<tr><td colspan="${adviserSubjects.length + 6}" style="text-align:center;padding:1.8rem;color:#64748b;font-size:12px;">
@@ -685,7 +769,7 @@ async function confirmDeleteStudent(lrn) {
 }
 
 /* =========================================================
-   SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER (FIXED MERGED HEADER BUG)
+   SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER
    ========================================================= */
 function cleanLearnerName(raw) {
   let s = String(raw || "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -756,7 +840,6 @@ function extractLearnersFromSF1Workbook(workbook) {
       if (foundLrnIdx !== -1) {
         lrnCol = foundLrnIdx;
 
-        // Detect combined LIS header e.g. "NAME (Last Name, First Name, Middle Name)" first
         fullNameCol = rowStrs.findIndex((h, idx) =>
           idx !== lrnCol && (
             h.includes("complete name") ||
@@ -766,7 +849,6 @@ function extractLearnersFromSF1Workbook(workbook) {
           )
         );
 
-        // Only use split name columns if NOT a single combined header
         if (fullNameCol === -1) {
           lastNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && (h === "last name" || h === "surname"));
           firstNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && idx !== lastNameCol && (h === "first name" || h === "given name"));
@@ -820,7 +902,6 @@ function extractLearnersFromSF1Workbook(workbook) {
           : "";
         if (ln || fn) rawFullName = `${ln}, ${fn}${mn ? " " + mn : ""}`.trim();
       } else if (detectedLrnCol !== -1) {
-        // Scan right of LRN for the first non-empty text cell
         for (let c = detectedLrnCol + 1; c < row.length; c++) {
           const cellTxt = String(row[c] || "").trim();
           if (cellTxt.length >= 3 && !/^\d+$/.test(cellTxt)) {
@@ -943,16 +1024,61 @@ async function confirmSF1Import() {
 }
 
 /* =========================================================
-   EXPORT CONSOLIDATED EXCEL (.XLSX)
+   EXPORT CONSOLIDATED EXCEL (.XLSX) - MATCHES GOOGLE SHEET FORMAT
    ========================================================= */
 function exportConsolidatedExcel() {
   if (!currentAdviserMeta) return;
-  const table = document.getElementById("consolidatedMatrixTable");
   const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.table_to_sheet(table);
-  const sheetName = `${currentAdviserMeta.section.toUpperCase()} - ${activeAdviserTerm.toUpperCase()}`.slice(0, 31);
-  XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  XLSX.writeFile(wb, `Consolidated_Grades_${currentAdviserMeta.section}_${activeAdviserTerm.toUpperCase()}_2026-2027.xlsx`);
+  const sy = adviserRoster[0]?.schoolYear || "2026-2027";
+  const secTitle = `${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section.toUpperCase()}`;
+
+  const recMap = {};
+  adviserRecords.forEach(r => {
+    recMap[`${r.lrn}|${r.subject.toLowerCase()}`] = r;
+  });
+
+  const males = adviserRoster.filter(s => (s.sex || "").toLowerCase() === "male").sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const females = adviserRoster.filter(s => (s.sex || "").toLowerCase() !== "male").sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+  const buildSheetForMode = (modeKey, modeLabel) => {
+    const aoa = [
+      ["BINOWANG NATIONAL HIGH SCHOOL"],
+      [`CONSOLIDATED SUMMARY OF GRADES — ${modeLabel} — S.Y. ${sy}`],
+      [`Grade & Section: ${secTitle} | Adviser: ${currentAdviserMeta.fullName.toUpperCase()}`],
+      [],
+      ["No.", "Learner LRN", "Learner Complete Name", ...adviserSubjects, "General Average", "Descriptor"]
+    ];
+
+    const pushGroup = (label, list) => {
+      if (list.length === 0) return;
+      aoa.push([`${label} (${list.length})`]);
+      list.forEach((st, idx) => {
+        const scores = [];
+        const subjVals = adviserSubjects.map(subj => {
+          const eff = pendingEdits[`${st.lrn}|${subj.toLowerCase()}`] || recMap[`${st.lrn}|${subj.toLowerCase()}`] || {};
+          const val = modeKey === "final"
+            ? computeThreeTermFinal(eff.term1, eff.term2, eff.term3)
+            : (eff[modeKey] !== undefined ? eff[modeKey] : "");
+          if (val !== "" && !isNaN(val)) scores.push(Number(val));
+          return val !== "" ? Number(val) : "";
+        });
+        const avg = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : "";
+        const desc = avg !== "" ? getDO15Descriptor(avg).label : "";
+        aoa.push([idx + 1, st.lrn, st.fullName, ...subjVals, avg, desc]);
+      });
+    };
+
+    pushGroup("MALE LEARNERS", males);
+    pushGroup("FEMALE LEARNERS", females);
+    return XLSX.utils.aoa_to_sheet(aoa);
+  };
+
+  XLSX.utils.book_append_sheet(wb, buildSheetForMode("term1", "TERM 1"), `${currentAdviserMeta.section.toUpperCase()} - TERM 1`.slice(0, 31));
+  XLSX.utils.book_append_sheet(wb, buildSheetForMode("term2", "TERM 2"), `${currentAdviserMeta.section.toUpperCase()} - TERM 2`.slice(0, 31));
+  XLSX.utils.book_append_sheet(wb, buildSheetForMode("term3", "TERM 3"), `${currentAdviserMeta.section.toUpperCase()} - TERM 3`.slice(0, 31));
+  XLSX.utils.book_append_sheet(wb, buildSheetForMode("final", "FINAL CONSOLIDATED"), `${currentAdviserMeta.section.toUpperCase()} - FINAL`.slice(0, 31));
+
+  XLSX.writeFile(wb, `Consolidated_Grades_${currentAdviserMeta.section}_${sy}.xlsx`);
 }
 
 /* =========================================================
@@ -971,7 +1097,6 @@ function toggleRegisterModal(show) {
       `${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}`;
     document.getElementById("registerStudentForm").reset();
     document.getElementById("regSchoolYear").value = "2026-2027";
-    document.getElementById("regAutoSubjects").checked = true;
     modal.classList.remove("hidden");
   } else {
     modal.classList.add("hidden");
@@ -985,7 +1110,6 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
   const sex = document.getElementById("regSex").value;
   const schoolYear = document.getElementById("regSchoolYear").value.trim();
   const customPassword = document.getElementById("regCustomPwd").value.trim();
-  const autoInitSubjects = document.getElementById("regAutoSubjects").checked;
 
   const statusBox = document.getElementById("regStatusMsg");
   const credBox = document.getElementById("regCredentialBox");
@@ -1007,8 +1131,7 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
         fullName,
         sex,
         schoolYear,
-        customPassword,
-        autoInitSubjects
+        customPassword
       })
     });
     const result = await res.json();
