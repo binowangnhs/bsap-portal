@@ -1,8 +1,11 @@
 // DEPLOYED GOOGLE APPS SCRIPT WEB APP URL
 const API_URL = "https://script.google.com/macros/s/AKfycbz5w2DgYDm-uxHASjEiPFsXZhs8EcS-QtIxewNKKSUiuQchFQN5puo6s5LzMj2w_90fUA/exec";
 
+const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15-minute auto-logout on inactivity
+
 let activeRole = "STUDENT";
-let sessionAuth = null;
+let sessionAuth = null; // Stores ONLY { sessionToken, roleType, userId } — NEVER stores password
+let idleTimerHandle = null;
 
 // Student State
 let studentGrades = [];
@@ -13,7 +16,7 @@ let currentAdviserMeta = null;
 let adviserRoster = [];
 let adviserRecords = [];
 let adviserSubjects = [];
-let activeAdviserTerm = "term1"; // 'term1' | 'term2' | 'term3' | 'summary' | 'master'
+let activeAdviserTerm = "term1";
 let pendingEdits = {};
 let lastGeneratedCredText = "";
 let parsedSF1Candidates = [];
@@ -22,6 +25,75 @@ let parsedSF1Candidates = [];
 let ictMonitoringData = null;
 let barChartInstance = null;
 let doughnutChartInstance = null;
+
+/* =========================================================
+   SESSION SECURITY, TOKEN API HELPER & INACTIVITY AUTO-LOGOUT
+   ========================================================= */
+function startIdleSecurityTimer() {
+  const badge = document.getElementById("sessionTimerBadge");
+  if (badge) badge.classList.remove("hidden");
+
+  const resetTimer = () => {
+    if (!sessionAuth) return;
+    if (idleTimerHandle) clearTimeout(idleTimerHandle);
+    idleTimerHandle = setTimeout(() => {
+      alert("For your security, you have been signed out after 15 minutes of inactivity.");
+      logout();
+    }, IDLE_TIMEOUT_MS);
+  };
+
+  ["mousemove", "keydown", "click", "scroll", "touchstart"].forEach(evt => {
+    window.addEventListener(evt, resetTimer, { passive: true });
+  });
+  resetTimer();
+}
+
+async function postAuthenticatedAPI(payload) {
+  const res = await fetch(API_URL, {
+    method: "POST",
+    body: JSON.stringify({
+      ...payload,
+      sessionToken: sessionAuth ? sessionAuth.sessionToken : ""
+    })
+  });
+  const result = await res.json();
+  if (result.code === "SESSION_EXPIRED") {
+    alert("Your 30-minute security token has expired. Please sign in again (any unsaved grade edits are preserved locally).");
+    logout(true);
+    throw new Error("SESSION_EXPIRED");
+  }
+  return result;
+}
+
+function getDraftStorageKey() {
+  if (!currentAdviserMeta) return null;
+  return `bsap_draft_${currentAdviserMeta.gradeLevel}_${currentAdviserMeta.section}`.replace(/\s+/g, "_");
+}
+
+function persistLocalDraft() {
+  const key = getDraftStorageKey();
+  if (!key) return;
+  if (Object.keys(pendingEdits).length > 0) {
+    localStorage.setItem(key, JSON.stringify(pendingEdits));
+  } else {
+    localStorage.removeItem(key);
+  }
+}
+
+function restoreLocalDraft() {
+  const key = getDraftStorageKey();
+  if (!key) return false;
+  const raw = localStorage.getItem(key);
+  if (!raw) return false;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && Object.keys(parsed).length > 0) {
+      pendingEdits = parsed;
+      return true;
+    }
+  } catch (e) {}
+  return false;
+}
 
 /* =========================================================
    LOGIN & ROLE ROUTING
@@ -76,7 +148,14 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     const result = await response.json();
 
     if (result.status === "success") {
-      sessionAuth = { roleType: activeRole, userId, password };
+      // Clear password field from memory immediately
+      document.getElementById("passwordInput").value = "";
+
+      sessionAuth = {
+        roleType: activeRole,
+        userId,
+        sessionToken: result.sessionToken
+      };
       sessionStorage.setItem("bsap_state", JSON.stringify({ auth: sessionAuth, payload: result }));
       routeToDashboard(result);
     } else {
@@ -94,6 +173,8 @@ function routeToDashboard(data) {
   document.getElementById("logoutBtn").classList.remove("hidden");
   const roleBadge = document.getElementById("navRoleBadge");
   roleBadge.classList.remove("hidden");
+
+  startIdleSecurityTimer();
 
   if (data.role === "STUDENT") {
     roleBadge.textContent = "Student View";
@@ -183,7 +264,7 @@ function renderStudentTable(activeTerm) {
     const desc = getDO15Descriptor(score);
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><strong>${item.subject}</strong></td>
+      <td><strong>${escapeHtml(item.subject)}</strong></td>
       <td class="col-term1">${item.term1 ?? "—"}</td>
       <td class="col-term2">${item.term2 ?? "—"}</td>
       <td class="col-term3">${item.term3 ?? "—"}</td>
@@ -208,7 +289,7 @@ function filterStudentTerm(term) {
 }
 
 /* =========================================================
-   2. SECTION ADVISER A4 CONSOLIDATED MATRIX (MATCHES GOOGLE SHEET)
+   2. SECTION ADVISER A4 CONSOLIDATED MATRIX
    ========================================================= */
 function getExactDepEdSubjects(gradeLevel) {
   const isSHS = gradeLevel === "Grade 11" || gradeLevel === "Grade 12";
@@ -245,6 +326,8 @@ function renderAdviserDashboard(data) {
   adviserRecords = records || [];
   pendingEdits = {};
 
+  const hasRestoredDraft = restoreLocalDraft();
+
   adviserSubjects = (defaultSubjects && defaultSubjects.length > 0)
     ? defaultSubjects
     : getExactDepEdSubjects(adviser.gradeLevel);
@@ -258,6 +341,10 @@ function renderAdviserDashboard(data) {
 
   updateConsolidatedHeaderTitle();
   renderConsolidatedMatrix();
+
+  if (hasRestoredDraft) {
+    showAdviserAlert("Recovered unsaved local grade edits from your previous session. Click 'Save & Publish Grades' to sync.", "alert-success");
+  }
 }
 
 function updateConsolidatedHeaderTitle() {
@@ -297,9 +384,7 @@ function renderConsolidatedMatrix() {
     st.fullName.toLowerCase().includes(query) || st.lrn.includes(query)
   );
 
-  // ==========================================================
-  // MODE A: GOOGLE SHEET MASTER VIEW (ALL TERMS + FINAL SIDE-BY-SIDE)
-  // ==========================================================
+  // MODE A: GOOGLE SHEET MASTER VIEW
   if (activeAdviserTerm === "master") {
     let headHtml = `
       <tr>
@@ -313,10 +398,10 @@ function renderConsolidatedMatrix() {
         <th class="col-no">No.</th>
         <th class="col-lrn">LRN</th>
         <th class="col-name">Learner Complete Name</th>
-        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T1 Ave</th>
-        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T2 Ave</th>
-        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th>T3 Ave</th>
-        ${adviserSubjects.map(s => `<th class="col-subj">${s}</th>`).join("")}<th class="col-avg">Final Ave</th><th class="col-desc">Descriptor</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${escapeHtml(s)}</th>`).join("")}<th>T1 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${escapeHtml(s)}</th>`).join("")}<th>T2 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${escapeHtml(s)}</th>`).join("")}<th>T3 Ave</th>
+        ${adviserSubjects.map(s => `<th class="col-subj">${escapeHtml(s)}</th>`).join("")}<th class="col-avg">Final Ave</th><th class="col-desc">Descriptor</th>
       </tr>`;
     thead.innerHTML = headHtml;
 
@@ -379,16 +464,14 @@ function renderConsolidatedMatrix() {
     return;
   }
 
-  // ==========================================================
   // MODE B: SINGLE-TERM / SUMMARY A4 ENCODING MATRIX
-  // ==========================================================
   let headHtml = `<tr>
     <th class="col-no">No.</th>
     <th class="col-lrn">LRN</th>
     <th class="col-name">Learner Complete Name</th>`;
 
   adviserSubjects.forEach((subj, cIdx) => {
-    headHtml += `<th class="col-subj" data-col="${cIdx}">${subj}</th>`;
+    headHtml += `<th class="col-subj" data-col="${cIdx}">${escapeHtml(subj)}</th>`;
   });
 
   headHtml += `
@@ -494,9 +577,6 @@ function renderConsolidatedMatrix() {
   </tr>`;
 }
 
-/* =========================================================
-   CROSSHAIR GUIDE HIGHLIGHT & KEYBOARD ARROW/ENTER NAVIGATION
-   ========================================================= */
 function handleCellFocus(inputEl) {
   const colIdx = inputEl.dataset.col;
   const studentName = inputEl.dataset.student;
@@ -511,7 +591,7 @@ function handleCellFocus(inputEl) {
 
   const termName = activeAdviserTerm.toUpperCase().replace("TERM", "Term ");
   document.getElementById("activeCellIndicator").innerHTML =
-    `Encoding: <span>${studentName}</span> &rarr; <u>${subjectName}</u> (${termName})`;
+    `Encoding: <span>${escapeHtml(studentName)}</span> &rarr; <u>${escapeHtml(subjectName)}</u> (${termName})`;
 
   setTimeout(() => inputEl.select(), 0);
 }
@@ -523,18 +603,12 @@ function handleMatrixKeydown(e, inputEl) {
 
   if (e.key === "ArrowRight" || (e.key === "Enter" && !e.shiftKey)) {
     e.preventDefault();
-    if (c < maxCol) {
-      focusMatrixCell(r, c + 1);
-    } else {
-      focusMatrixCell(r + 1, 0);
-    }
+    if (c < maxCol) focusMatrixCell(r, c + 1);
+    else focusMatrixCell(r + 1, 0);
   } else if (e.key === "ArrowLeft" || (e.key === "Enter" && e.shiftKey)) {
     e.preventDefault();
-    if (c > 0) {
-      focusMatrixCell(r, c - 1);
-    } else if (r > 0) {
-      focusMatrixCell(r - 1, maxCol);
-    }
+    if (c > 0) focusMatrixCell(r, c - 1);
+    else if (r > 0) focusMatrixCell(r - 1, maxCol);
   } else if (e.key === "ArrowDown") {
     e.preventDefault();
     focusMatrixCell(r + 1, c);
@@ -548,9 +622,7 @@ function focusMatrixCell(targetRow, targetCol) {
   const nextInput = document.querySelector(
     `.matrix-grade-input[data-row="${targetRow}"][data-col="${targetCol}"]`
   );
-  if (nextInput) {
-    nextInput.focus();
-  }
+  if (nextInput) nextInput.focus();
 }
 
 function handleMatrixInput(inputEl) {
@@ -584,6 +656,7 @@ function handleMatrixInput(inputEl) {
   }
 
   inputEl.classList.add("modified");
+  persistLocalDraft();
   recalculateRowAndSectionAverage(lrn);
 }
 
@@ -632,17 +705,14 @@ async function saveAdviserGrades() {
   btn.textContent = "Saving & Publishing...";
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "saveSectionGrades",
-        userId: sessionAuth.userId,
-        password: sessionAuth.password,
-        updates
-      })
+    const result = await postAuthenticatedAPI({
+      action: "saveSectionGrades",
+      updates
     });
-    const result = await res.json();
     if (result.status === "success") {
+      const draftKey = getDraftStorageKey();
+      if (draftKey) localStorage.removeItem(draftKey);
+
       renderAdviserDashboard({
         adviser: currentAdviserMeta,
         roster: result.roster,
@@ -654,7 +724,9 @@ async function saveAdviserGrades() {
       showAdviserAlert(result.message, "alert-error");
     }
   } catch (err) {
-    showAdviserAlert("Network error while saving grades.", "alert-error");
+    if (err.message !== "SESSION_EXPIRED") {
+      showAdviserAlert("Network error while saving grades. Your draft is saved locally.", "alert-error");
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = "Save & Publish Grades";
@@ -695,19 +767,13 @@ document.getElementById("editStudentForm").addEventListener("submit", async (e) 
   btn.textContent = "Saving...";
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "editStudent",
-        userId: sessionAuth.userId,
-        password: sessionAuth.password,
-        oldLrn,
-        newLrn,
-        fullName,
-        sex
-      })
+    const result = await postAuthenticatedAPI({
+      action: "editStudent",
+      oldLrn,
+      newLrn,
+      fullName,
+      sex
     });
-    const result = await res.json();
     if (result.status === "success") {
       closeEditStudentModal();
       renderAdviserDashboard({
@@ -722,8 +788,10 @@ document.getElementById("editStudentForm").addEventListener("submit", async (e) 
       statusBox.textContent = result.message;
     }
   } catch (err) {
-    statusBox.className = "alert-error";
-    statusBox.textContent = "Network error while updating learner.";
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error while updating learner.";
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = "Save Learner Details";
@@ -742,16 +810,10 @@ async function confirmDeleteStudent(lrn) {
   showAdviserAlert(`Deleting ${student.fullName}...`, "alert-success");
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "deleteStudent",
-        userId: sessionAuth.userId,
-        password: sessionAuth.password,
-        lrn
-      })
+    const result = await postAuthenticatedAPI({
+      action: "deleteStudent",
+      lrn
     });
-    const result = await res.json();
     if (result.status === "success") {
       renderAdviserDashboard({
         adviser: currentAdviserMeta,
@@ -764,13 +826,14 @@ async function confirmDeleteStudent(lrn) {
       showAdviserAlert(result.message, "alert-error");
     }
   } catch (err) {
-    showAdviserAlert("Network error while deleting learner.", "alert-error");
+    if (err.message !== "SESSION_EXPIRED") {
+      showAdviserAlert("Network error while deleting learner.", "alert-error");
+    }
   }
 }
 
 /* =========================================================
    SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER
-   ACCURATELY SEPARATES MALE & FEMALE LEARNERS
    ========================================================= */
 function cleanLearnerName(raw) {
   let s = String(raw || "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -837,7 +900,6 @@ function extractLearnersFromSF1Workbook(workbook) {
     let sexCol = -1;
     let currentSectionSex = "Male";
 
-    // Step 1: Detect Header Row (handles LIS SF1 "SEX (M/F)", "NAME (Last Name, First Name, Middle Name)", etc.)
     for (let r = 0; r < Math.min(rows.length, 30); r++) {
       const rowStrs = rows[r].map(c => String(c || "").replace(/\s+/g, " ").trim().toLowerCase());
       const foundLrnIdx = rowStrs.findIndex(h => h === "lrn" || h.includes("learner lrn") || h.includes("reference number"));
@@ -861,7 +923,6 @@ function extractLearnersFromSF1Workbook(workbook) {
           midNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && idx !== lastNameCol && idx !== firstNameCol && h.includes("middle"));
         }
 
-        // Match "sex", "sex (m/f)", "sex(m/f)", "m/f", "gender"
         sexCol = rowStrs.findIndex((h, idx) =>
           idx !== lrnCol && (
             h === "sex" ||
@@ -875,13 +936,11 @@ function extractLearnersFromSF1Workbook(workbook) {
       }
     }
 
-    // Step 2: Parse Rows & Separate Male / Female Accurately
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
       const cellsUpper = row.map(c => String(c || "").replace(/\s+/g, " ").trim().toUpperCase());
       const joinedText = cellsUpper.filter(Boolean).join(" ");
 
-      // Official DepEd LIS SF1 subtotal row "<== TOTAL MALE" marks the end of Male learners -> subsequent rows are Female!
       if (joinedText.includes("TOTAL MALE")) {
         currentSectionSex = "Female";
         continue;
@@ -890,7 +949,6 @@ function extractLearnersFromSF1Workbook(workbook) {
         continue;
       }
 
-      // Check for standalone section headers when no 12-digit LRN is on the row
       const hasLrnOnRow = cellsUpper.some(c => /^\d{12}$/.test(c.replace(/\D/g, "")));
       if (!hasLrnOnRow) {
         if (cellsUpper.some(c => c === "FEMALE" || c === "FEMALE LEARNERS" || c === "GIRLS" || c.startsWith("FEMALE LEARNERS"))) {
@@ -903,7 +961,6 @@ function extractLearnersFromSF1Workbook(workbook) {
         }
       }
 
-      // Extract 12-digit LRN
       let lrnVal = "";
       let detectedLrnCol = lrnCol;
       if (lrnCol !== -1 && lrnCol < row.length) {
@@ -922,7 +979,6 @@ function extractLearnersFromSF1Workbook(workbook) {
 
       if (!lrnVal || seenInFile.has(lrnVal)) continue;
 
-      // Extract Complete Name
       let rawFullName = "";
       let nameEndCol = detectedLrnCol;
       if (fullNameCol !== -1 && fullNameCol < row.length && String(row[fullNameCol] || "").trim()) {
@@ -950,8 +1006,6 @@ function extractLearnersFromSF1Workbook(workbook) {
       const cleanName = cleanLearnerName(rawFullName);
       if (!cleanName || cleanName.length < 3 || /^\d+$/.test(cleanName)) continue;
 
-      // Determine Sex:
-      // Priority 1: Explicit SEX (M/F) column
       let sex = null;
       if (sexCol !== -1 && sexCol < row.length) {
         const rawS = String(row[sexCol] || "").trim().toUpperCase();
@@ -959,7 +1013,6 @@ function extractLearnersFromSF1Workbook(workbook) {
         else if (rawS === "M" || rawS === "MALE") sex = "Male";
       }
 
-      // Priority 2: Standalone M / F or MALE / FEMALE cell immediately following the Name columns
       if (!sex) {
         for (let c = nameEndCol + 1; c < Math.min(row.length, nameEndCol + 6); c++) {
           const tok = String(row[c] || "").trim().toUpperCase();
@@ -973,7 +1026,6 @@ function extractLearnersFromSF1Workbook(workbook) {
         }
       }
 
-      // Priority 3: LIS SF1 section divider ("<== TOTAL MALE" / "FEMALE LEARNERS")
       if (!sex) {
         sex = currentSectionSex;
       }
@@ -1012,7 +1064,7 @@ function openSF1PreviewModal(candidates) {
       `Detected <strong>${candidates.length}</strong> learners (<strong>${maleCount} Male</strong>, <strong>${femaleCount} Female</strong>) — ` +
       `<strong>${newCount}</strong> new` +
       (sexFixCount > 0 ? `, <strong>${sexFixCount}</strong> sex update(s) ready` : "") +
-      ` for <strong>${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}</strong>.`;
+      ` for <strong>${escapeHtml(currentAdviserMeta.gradeLevel)} - ${escapeHtml(currentAdviserMeta.section)}</strong>.`;
   };
 
   updatePreviewCounts();
@@ -1082,17 +1134,11 @@ async function confirmSF1Import() {
   btn.textContent = `Processing ${selected.length} Learners...`;
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "bulkImportStudents",
-        userId: sessionAuth.userId,
-        password: sessionAuth.password,
-        learners: selected,
-        schoolYear: "2026-2027"
-      })
+    const result = await postAuthenticatedAPI({
+      action: "bulkImportStudents",
+      learners: selected,
+      schoolYear: "2026-2027"
     });
-    const result = await res.json();
 
     if (result.status === "success") {
       closeSF1Modal();
@@ -1108,8 +1154,10 @@ async function confirmSF1Import() {
       statusBox.textContent = result.message;
     }
   } catch (err) {
-    statusBox.className = "alert-error";
-    statusBox.textContent = "Network error during SF1 import.";
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error during SF1 import.";
+    }
   } finally {
     btn.disabled = false;
     btn.textContent = "Import Selected Learners";
@@ -1117,7 +1165,7 @@ async function confirmSF1Import() {
 }
 
 /* =========================================================
-   EXPORT CONSOLIDATED EXCEL (.XLSX) - MATCHES GOOGLE SHEET FORMAT
+   EXPORT CONSOLIDATED EXCEL (.XLSX)
    ========================================================= */
 function exportConsolidatedExcel() {
   if (!currentAdviserMeta) return;
@@ -1214,20 +1262,14 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
   submitBtn.textContent = "Adding Learner...";
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({
-        action: "registerStudent",
-        userId: sessionAuth.userId,
-        password: sessionAuth.password,
-        lrn,
-        fullName,
-        sex,
-        schoolYear,
-        customPassword
-      })
+    const result = await postAuthenticatedAPI({
+      action: "registerStudent",
+      lrn,
+      fullName,
+      sex,
+      schoolYear,
+      customPassword
     });
-    const result = await res.json();
 
     if (result.status === "success") {
       renderAdviserDashboard({
@@ -1245,12 +1287,12 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
         `BSAP Login Slip - ${c.fullName}\n` +
         `Grade & Section: ${c.gradeLevel} - ${c.section}\n` +
         `LRN: ${c.lrn}\n` +
-        `Password: ${c.password}\n` +
+        `Temporary Password: ${c.password}\n` +
         `Portal: ${window.location.origin}${window.location.pathname}`;
 
       document.getElementById("credDetailsText").innerHTML =
-        `<strong>${c.fullName}</strong><br>` +
-        `LRN: <code>${c.lrn}</code> &bull; Password: <code>${c.password}</code>`;
+        `<strong>${escapeHtml(c.fullName)}</strong><br>` +
+        `LRN: <code>${c.lrn}</code> &bull; Password: <code>${escapeHtml(c.password)}</code>`;
       credBox.classList.remove("hidden");
 
       document.getElementById("regLrn").value = "";
@@ -1261,8 +1303,10 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
       statusBox.textContent = result.message;
     }
   } catch (err) {
-    statusBox.className = "alert-error";
-    statusBox.textContent = "Network error while adding student.";
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error while adding student.";
+    }
   } finally {
     submitBtn.disabled = false;
     submitBtn.textContent = "Add Learner";
@@ -1367,9 +1411,9 @@ function renderICTTable() {
 
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td><strong>${sec.gradeLevel}</strong></td>
-      <td>${sec.section}</td>
-      <td>${sec.adviserName} <small style="color:#64748b">(${sec.adviserId})</small></td>
+      <td><strong>${escapeHtml(sec.gradeLevel)}</strong></td>
+      <td>${escapeHtml(sec.section)}</td>
+      <td>${escapeHtml(sec.adviserName)} <small style="color:#64748b">(${escapeHtml(sec.adviserId)})</small></td>
       <td>${sec.enrolledStudents}</td>
       <td>${sec.pctT1}%</td>
       <td>${sec.pctT2}%</td>
@@ -1385,7 +1429,7 @@ function renderICTTable() {
 }
 
 /* =========================================================
-   SHARED HELPERS & PASSWORD MODAL
+   SHARED HELPERS, PRIVACY MODAL & PASSWORD MODAL
    ========================================================= */
 document.getElementById("changePasswordForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1401,17 +1445,19 @@ document.getElementById("changePasswordForm").addEventListener("submit", async (
   }
 
   try {
-    const res = await fetch(API_URL, {
-      method: "POST",
-      body: JSON.stringify({ action: "changePassword", lrn: currentStudentLrn, currentPassword, newPassword })
+    const result = await postAuthenticatedAPI({
+      action: "changePassword",
+      currentPassword,
+      newPassword
     });
-    const result = await res.json();
     statusBox.className = result.status === "success" ? "alert-success" : "alert-error";
     statusBox.textContent = result.message;
     if (result.status === "success") setTimeout(() => togglePasswordModal(false), 1400);
   } catch (err) {
-    statusBox.className = "alert-error";
-    statusBox.textContent = "Network error.";
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error.";
+    }
   }
 });
 
@@ -1420,6 +1466,11 @@ function togglePasswordModal(show) {
   document.getElementById("pwdStatusMsg").classList.add("hidden");
   modal.classList.toggle("hidden", !show);
   if (!show) document.getElementById("changePasswordForm").reset();
+}
+
+function togglePrivacyModal(show) {
+  const modal = document.getElementById("privacyModal");
+  modal.classList.toggle("hidden", !show);
 }
 
 function escapeHtml(str) {
@@ -1441,16 +1492,27 @@ function showError(msg) {
   box.classList.remove("hidden");
 }
 
-function logout() {
+function logout(skipServerCall) {
+  const token = sessionAuth ? sessionAuth.sessionToken : "";
   sessionStorage.removeItem("bsap_state");
+  if (!skipServerCall && token) {
+    fetch(API_URL, {
+      method: "POST",
+      body: JSON.stringify({ action: "logout", sessionToken: token })
+    }).catch(() => {});
+  }
   location.reload();
 }
 
 window.addEventListener("DOMContentLoaded", () => {
   const saved = sessionStorage.getItem("bsap_state");
   if (saved) {
-    const parsed = JSON.parse(saved);
-    sessionAuth = parsed.auth;
-    routeToDashboard(parsed.payload);
+    try {
+      const parsed = JSON.parse(saved);
+      sessionAuth = parsed.auth;
+      routeToDashboard(parsed.payload);
+    } catch (e) {
+      sessionStorage.removeItem("bsap_state");
+    }
   }
 });
