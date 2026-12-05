@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="style.css" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
 
@@ -34,7 +35,6 @@
       <h2>Portal Sign In</h2>
       <p class="subtitle">Select your role and enter your assigned BSAP credentials.</p>
 
-      <!-- Role Selector -->
       <div class="role-selector" role="tablist">
         <button type="button" class="role-tab active" data-role="STUDENT" onclick="selectLoginRole('STUDENT')">Student</button>
         <button type="button" class="role-tab" data-role="ADVISER" onclick="selectLoginRole('ADVISER')">Adviser</button>
@@ -135,73 +135,79 @@
   </main>
 
   <!-- =========================================================
-       VIEW 2: SECTION ADVISER GRADE ENCODING WORKSPACE
+       VIEW 2: SECTION ADVISER CONSOLIDATED ENCODING WORKSPACE
        ========================================================= -->
-  <main id="adviserDashboard" class="container hidden">
-    <section class="profile-banner card">
+  <main id="adviserDashboard" class="container wide-container hidden">
+    <!-- Consolidated Summary Header -->
+    <section class="profile-banner card consolidated-header-card">
       <div>
-        <span class="badge-level" id="advGradeBadge">Grade 7</span>
-        <span class="badge-strand" id="advSectionBadge">Ruby</span>
-        <h2 id="advName">Adviser Name</h2>
-        <p class="meta-text">Adviser ID: <strong id="advIdDisplay">ADV-G7RUBY</strong> &bull; Enrolled Learners: <strong id="advStudentCount">0</strong></p>
+        <div class="school-kicker">BINOWANG NATIONAL HIGH SCHOOL</div>
+        <h2 id="consolidatedTitle">CONSOLIDATED SUMMARY OF GRADES — TERM 1 — S.Y. 2026-2027</h2>
+        <p class="meta-text">
+          Grade &amp; Section: <strong id="advGradeSectionLabel">Grade 9 - KALAW</strong> &bull;
+          Adviser: <strong id="advName">Adviser Name</strong> (<span id="advIdDisplay">ADV-G9KALAW</span>) &bull;
+          Enrolled: <strong id="advStudentCount">0</strong>
+        </p>
       </div>
+
       <div class="adviser-actions">
-        <button type="button" class="btn-secondary" onclick="toggleRegisterModal(true)">+ Register New Student</button>
-        <button type="button" class="btn-secondary" onclick="initSectionSubjects()">+ Auto-Load DepEd Subjects</button>
-        <button type="button" id="saveGradesBtn" class="btn-primary save-btn" onclick="saveAdviserGrades()">Save &amp; Publish Grades</button>
+        <input type="file" id="sf1FileInput" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleSF1FileSelected(event)" />
+        <button type="button" class="btn-sf1" onclick="document.getElementById('sf1FileInput').click()">
+          Import School Form 1 (SF1)
+        </button>
+        <button type="button" class="btn-secondary" onclick="toggleRegisterModal(true)">
+          + Add Student
+        </button>
+        <button type="button" class="btn-secondary" onclick="exportConsolidatedExcel()">
+          Export Excel (.xlsx)
+        </button>
+        <button type="button" id="saveGradesBtn" class="btn-primary save-btn" onclick="saveAdviserGrades()">
+          Save &amp; Publish Grades
+        </button>
       </div>
     </section>
 
     <div id="adviserAlert" class="hidden"></div>
 
-    <!-- Filters & Add Custom Subject -->
+    <!-- Term Switcher, Search & Add Subject Column -->
     <section class="card filter-panel">
-      <div class="filter-row">
-        <div class="filter-group">
-          <label for="advStudentFilter">Filter by Student</label>
-          <select id="advStudentFilter" onchange="renderAdviserTable()">
-            <option value="ALL">All Students in Section</option>
-          </select>
+      <div class="toolbar-flex">
+        <div class="term-tabs" role="tablist">
+          <button type="button" class="tab-btn active" data-term="term1" onclick="switchAdviserTerm('term1')">Term 1</button>
+          <button type="button" class="tab-btn" data-term="term2" onclick="switchAdviserTerm('term2')">Term 2</button>
+          <button type="button" class="tab-btn" data-term="term3" onclick="switchAdviserTerm('term3')">Term 3</button>
+          <button type="button" class="tab-btn" data-term="summary" onclick="switchAdviserTerm('summary')">3-Term Final Summary</button>
         </div>
-        <div class="filter-group">
-          <label for="advTermFilter">Active Encoding Term</label>
-          <select id="advTermFilter" onchange="renderAdviserTable()">
-            <option value="ALL">All Terms (Term 1, 2 &amp; 3)</option>
-            <option value="TERM1">Term 1 Only</option>
-            <option value="TERM2">Term 2 Only</option>
-            <option value="TERM3">Term 3 Only</option>
-          </select>
+
+        <div class="toolbar-right-tools">
+          <input type="text" id="advSearchInput" class="search-box" placeholder="Search learner name or LRN..." oninput="renderConsolidatedMatrix()" />
+          <form id="addSubjectColForm" class="inline-subj-form">
+            <input type="text" id="newSubjectColName" placeholder="New Subject Column..." required />
+            <button type="submit" class="btn-secondary">+ Subject</button>
+          </form>
         </div>
-        <form id="addSubjectForm" class="add-subject-inline">
-          <div>
-            <label for="newSubjStudent">Add Subject to Student</label>
-            <select id="newSubjStudent" required></select>
-          </div>
-          <div>
-            <label for="newSubjName">Subject Title</label>
-            <input type="text" id="newSubjName" placeholder="e.g. Science 7" required />
-          </div>
-          <button type="submit" class="btn-secondary add-subj-btn">+ Add</button>
-        </form>
+      </div>
+
+      <!-- Keyboard Guide & Active Cell Indicator -->
+      <div class="keyboard-guide-bar">
+        <div id="activeCellIndicator" class="active-cell-badge">
+          Click any subject cell below to begin encoding
+        </div>
+        <div class="shortcut-hints">
+          <span><kbd>Enter</kbd> or <kbd>→</kbd> Next Subject</span>
+          <span><kbd>←</kbd> Previous Subject</span>
+          <span><kbd>↑</kbd> / <kbd>↓</kbd> Previous / Next Learner</span>
+        </div>
       </div>
     </section>
 
-    <!-- Editable Grade Sheet -->
-    <section class="card">
-      <div class="table-responsive">
-        <table>
-          <thead>
-            <tr>
-              <th>Learner Name &amp; LRN</th>
-              <th>Learning Area / Subject</th>
-              <th class="adv-col-t1">Term 1</th>
-              <th class="adv-col-t2">Term 2</th>
-              <th class="adv-col-t3">Term 3</th>
-              <th>Computed Final</th>
-              <th>DO 015 Descriptor</th>
-            </tr>
-          </thead>
-          <tbody id="adviserGradesBody"></tbody>
+    <!-- Consolidated Grade Matrix Table -->
+    <section class="card matrix-card">
+      <div class="table-responsive matrix-scroll">
+        <table id="consolidatedMatrixTable" class="consolidated-table">
+          <thead id="matrixThead"></thead>
+          <tbody id="matrixTbody"></tbody>
+          <tfoot id="matrixTfoot"></tfoot>
         </table>
       </div>
     </section>
@@ -237,7 +243,6 @@
       </div>
     </section>
 
-    <!-- Charts Grid -->
     <section class="charts-grid">
       <div class="card chart-card">
         <h3>Encoding Completion (%) per Grade Level &amp; Term</h3>
@@ -255,7 +260,6 @@
       </div>
     </section>
 
-    <!-- Grade Level Filter & Section Compliance Table -->
     <section class="card">
       <div class="table-header-bar">
         <div>
@@ -324,32 +328,39 @@
   </div>
 
   <!-- =========================================================
-       MODAL 2: REGISTER NEW STUDENT (SECTION ADVISERS)
+       MODAL 2: ADD SINGLE STUDENT / TRANSFEREE (ADVISERS)
        ========================================================= -->
   <div id="registerStudentModal" class="modal-backdrop hidden">
     <div class="card modal-card modal-wide">
-      <h3>Register Learner to Section</h3>
-      <p class="subtitle">Enrolling directly into <strong id="regTargetSectionLabel">Grade 7 - Ruby</strong></p>
+      <h3>Add Learner to Section</h3>
+      <p class="subtitle">Enrolling into <strong id="regTargetSectionLabel">Grade 9 - Kalaw</strong></p>
 
       <form id="registerStudentForm">
         <div class="form-group">
           <label for="regLrn">12-Digit Learner Reference Number (LRN)</label>
-          <input type="text" id="regLrn" maxlength="12" pattern="\d{12}" placeholder="e.g. 123456789099" required />
+          <input type="text" id="regLrn" maxlength="12" pattern="\d{12}" placeholder="e.g. 129587170099" required />
         </div>
 
         <div class="form-group">
-          <label for="regFullName">Learner Full Name (Last Name, First Name M.I.)</label>
-          <input type="text" id="regFullName" placeholder="e.g. Reyes, Gabriel A." required />
+          <label for="regFullName">Learner Complete Name (LAST NAME, FIRST NAME M.I.)</label>
+          <input type="text" id="regFullName" placeholder="e.g. REYES, GABRIEL A." required />
         </div>
 
-        <div class="form-row-2">
+        <div class="form-row-3">
+          <div class="form-group">
+            <label for="regSex">Sex</label>
+            <select id="regSex" required>
+              <option value="Male">Male</option>
+              <option value="Female">Female</option>
+            </select>
+          </div>
           <div class="form-group">
             <label for="regSchoolYear">School Year</label>
             <input type="text" id="regSchoolYear" value="2026-2027" required />
           </div>
           <div class="form-group">
-            <label for="regCustomPwd">Initial Password (Optional)</label>
-            <input type="text" id="regCustomPwd" placeholder="Auto-generated if blank" />
+            <label for="regCustomPwd">Password (Optional)</label>
+            <input type="text" id="regCustomPwd" placeholder="Auto if blank" />
           </div>
         </div>
 
@@ -360,7 +371,6 @@
 
         <div id="regStatusMsg" class="hidden"></div>
 
-        <!-- Generated Credential Slip -->
         <div id="regCredentialBox" class="credential-box hidden">
           <div class="cred-header">
             <span>Learner Portal Credentials Ready</span>
@@ -371,9 +381,44 @@
 
         <div class="modal-actions">
           <button type="button" class="btn-secondary" onclick="toggleRegisterModal(false)">Close</button>
-          <button type="submit" id="regSubmitBtn" class="btn-primary">Register Learner</button>
+          <button type="submit" id="regSubmitBtn" class="btn-primary">Add Learner</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 3: SCHOOL FORM 1 (SF1) IMPORT PREVIEW
+       ========================================================= -->
+  <div id="sf1ImportModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-xl">
+      <h3>School Form 1 (SF1) Roster Import Preview</h3>
+      <p class="subtitle" id="sf1SummarySubtitle">Detected learners ready for import into your section.</p>
+
+      <div class="table-responsive sf1-preview-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:40px;"><input type="checkbox" id="sf1SelectAll" checked onchange="toggleAllSF1Rows(this.checked)" /></th>
+              <th>#</th>
+              <th>Learner LRN</th>
+              <th>Learner Complete Name</th>
+              <th>Sex</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="sf1PreviewBody"></tbody>
+        </table>
+      </div>
+
+      <div id="sf1ImportStatus" class="hidden" style="margin-top:0.8rem;"></div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" onclick="closeSF1Modal()">Cancel</button>
+        <button type="button" id="confirmSF1Btn" class="btn-primary" onclick="confirmSF1Import()">
+          Import Selected Learners
+        </button>
+      </div>
     </div>
   </div>
 
