@@ -770,6 +770,7 @@ async function confirmDeleteStudent(lrn) {
 
 /* =========================================================
    SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER
+   ACCURATELY SEPARATES MALE & FEMALE LEARNERS
    ========================================================= */
 function cleanLearnerName(raw) {
   let s = String(raw || "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -818,7 +819,9 @@ function handleSF1FileSelected(event) {
 }
 
 function extractLearnersFromSF1Workbook(workbook) {
-  const existingLrns = new Set(adviserRoster.map(r => r.lrn));
+  const existingMap = {};
+  adviserRoster.forEach(r => { existingMap[r.lrn] = r; });
+
   const found = [];
   const seenInFile = new Set();
 
@@ -834,8 +837,9 @@ function extractLearnersFromSF1Workbook(workbook) {
     let sexCol = -1;
     let currentSectionSex = "Male";
 
-    for (let r = 0; r < Math.min(rows.length, 25); r++) {
-      const rowStrs = rows[r].map(c => String(c || "").trim().toLowerCase());
+    // Step 1: Detect Header Row (handles LIS SF1 "SEX (M/F)", "NAME (Last Name, First Name, Middle Name)", etc.)
+    for (let r = 0; r < Math.min(rows.length, 30); r++) {
+      const rowStrs = rows[r].map(c => String(c || "").replace(/\s+/g, " ").trim().toLowerCase());
       const foundLrnIdx = rowStrs.findIndex(h => h === "lrn" || h.includes("learner lrn") || h.includes("reference number"));
       if (foundLrnIdx !== -1) {
         lrnCol = foundLrnIdx;
@@ -845,6 +849,8 @@ function extractLearnersFromSF1Workbook(workbook) {
             h.includes("complete name") ||
             h.includes("learner's name") ||
             h === "name" ||
+            h.startsWith("name (") ||
+            h.startsWith("name(") ||
             (h.includes("last name") && h.includes("first name"))
           )
         );
@@ -852,30 +858,55 @@ function extractLearnersFromSF1Workbook(workbook) {
         if (fullNameCol === -1) {
           lastNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && (h === "last name" || h === "surname"));
           firstNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && idx !== lastNameCol && (h === "first name" || h === "given name"));
-          midNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && idx !== lastNameCol && idx !== firstNameCol && h === "middle name");
+          midNameCol = rowStrs.findIndex((h, idx) => idx !== lrnCol && idx !== lastNameCol && idx !== firstNameCol && h.includes("middle"));
         }
 
-        sexCol = rowStrs.findIndex(h => h === "sex" || h === "gender");
+        // Match "sex", "sex (m/f)", "sex(m/f)", "m/f", "gender"
+        sexCol = rowStrs.findIndex((h, idx) =>
+          idx !== lrnCol && (
+            h === "sex" ||
+            h.startsWith("sex ") ||
+            h.startsWith("sex(") ||
+            h.includes("m/f") ||
+            h === "gender"
+          )
+        );
         break;
       }
     }
 
+    // Step 2: Parse Rows & Separate Male / Female Accurately
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
-      const joinedText = row.map(c => String(c || "").trim()).join(" ").toUpperCase();
+      const cellsUpper = row.map(c => String(c || "").replace(/\s+/g, " ").trim().toUpperCase());
+      const joinedText = cellsUpper.filter(Boolean).join(" ");
 
-      if (joinedText.includes("FEMALE LEARNERS") || joinedText.startsWith("FEMALE")) {
+      // Official DepEd LIS SF1 subtotal row "<== TOTAL MALE" marks the end of Male learners -> subsequent rows are Female!
+      if (joinedText.includes("TOTAL MALE")) {
         currentSectionSex = "Female";
         continue;
       }
-      if (joinedText.includes("MALE LEARNERS") || joinedText.startsWith("MALE")) {
-        currentSectionSex = "Male";
+      if (joinedText.includes("TOTAL FEMALE") || joinedText.includes("COMBINED")) {
         continue;
       }
 
+      // Check for standalone section headers when no 12-digit LRN is on the row
+      const hasLrnOnRow = cellsUpper.some(c => /^\d{12}$/.test(c.replace(/\D/g, "")));
+      if (!hasLrnOnRow) {
+        if (cellsUpper.some(c => c === "FEMALE" || c === "FEMALE LEARNERS" || c === "GIRLS" || c.startsWith("FEMALE LEARNERS"))) {
+          currentSectionSex = "Female";
+          continue;
+        }
+        if (cellsUpper.some(c => c === "MALE" || c === "MALE LEARNERS" || c === "BOYS" || c.startsWith("MALE LEARNERS"))) {
+          currentSectionSex = "Male";
+          continue;
+        }
+      }
+
+      // Extract 12-digit LRN
       let lrnVal = "";
       let detectedLrnCol = lrnCol;
-      if (lrnCol !== -1) {
+      if (lrnCol !== -1 && lrnCol < row.length) {
         const digits = String(row[lrnCol] || "").replace(/\D/g, "");
         if (/^\d{12}$/.test(digits)) lrnVal = digits;
       } else {
@@ -891,9 +922,12 @@ function extractLearnersFromSF1Workbook(workbook) {
 
       if (!lrnVal || seenInFile.has(lrnVal)) continue;
 
+      // Extract Complete Name
       let rawFullName = "";
-      if (fullNameCol !== -1 && row[fullNameCol]) {
+      let nameEndCol = detectedLrnCol;
+      if (fullNameCol !== -1 && fullNameCol < row.length && String(row[fullNameCol] || "").trim()) {
         rawFullName = String(row[fullNameCol]).trim();
+        nameEndCol = fullNameCol;
       } else if (lastNameCol !== -1 && firstNameCol !== -1 && lastNameCol !== firstNameCol) {
         const ln = String(row[lastNameCol] || "").trim();
         const fn = String(row[firstNameCol] || "").trim();
@@ -901,11 +935,13 @@ function extractLearnersFromSF1Workbook(workbook) {
           ? String(row[midNameCol] || "").trim()
           : "";
         if (ln || fn) rawFullName = `${ln}, ${fn}${mn ? " " + mn : ""}`.trim();
+        nameEndCol = Math.max(lastNameCol, firstNameCol, midNameCol);
       } else if (detectedLrnCol !== -1) {
         for (let c = detectedLrnCol + 1; c < row.length; c++) {
           const cellTxt = String(row[c] || "").trim();
           if (cellTxt.length >= 3 && !/^\d+$/.test(cellTxt)) {
             rawFullName = cellTxt;
+            nameEndCol = c;
             break;
           }
         }
@@ -914,19 +950,45 @@ function extractLearnersFromSF1Workbook(workbook) {
       const cleanName = cleanLearnerName(rawFullName);
       if (!cleanName || cleanName.length < 3 || /^\d+$/.test(cleanName)) continue;
 
-      let sex = currentSectionSex;
-      if (sexCol !== -1 && row[sexCol]) {
-        const rawS = String(row[sexCol]).trim().toUpperCase();
-        if (rawS.startsWith("F")) sex = "Female";
-        else if (rawS.startsWith("M")) sex = "Male";
+      // Determine Sex:
+      // Priority 1: Explicit SEX (M/F) column
+      let sex = null;
+      if (sexCol !== -1 && sexCol < row.length) {
+        const rawS = String(row[sexCol] || "").trim().toUpperCase();
+        if (rawS === "F" || rawS === "FEMALE") sex = "Female";
+        else if (rawS === "M" || rawS === "MALE") sex = "Male";
       }
+
+      // Priority 2: Standalone M / F or MALE / FEMALE cell immediately following the Name columns
+      if (!sex) {
+        for (let c = nameEndCol + 1; c < Math.min(row.length, nameEndCol + 6); c++) {
+          const tok = String(row[c] || "").trim().toUpperCase();
+          if (tok === "F" || tok === "FEMALE") {
+            sex = "Female";
+            break;
+          } else if (tok === "M" || tok === "MALE") {
+            sex = "Male";
+            break;
+          }
+        }
+      }
+
+      // Priority 3: LIS SF1 section divider ("<== TOTAL MALE" / "FEMALE LEARNERS")
+      if (!sex) {
+        sex = currentSectionSex;
+      }
+
+      const existingStudent = existingMap[lrnVal];
+      const alreadyEnrolled = Boolean(existingStudent);
+      const sexChanged = alreadyEnrolled && (existingStudent.sex || "").toLowerCase() !== sex.toLowerCase();
 
       seenInFile.add(lrnVal);
       found.push({
         lrn: lrnVal,
         fullName: cleanName,
         sex,
-        alreadyEnrolled: existingLrns.has(lrnVal)
+        alreadyEnrolled,
+        sexChanged
       });
     }
   });
@@ -940,31 +1002,62 @@ function openSF1PreviewModal(candidates) {
   const statusBox = document.getElementById("sf1ImportStatus");
   statusBox.classList.add("hidden");
 
-  const newCount = candidates.filter(c => !c.alreadyEnrolled).length;
-  const maleCount = candidates.filter(c => c.sex === "Male").length;
-  const femaleCount = candidates.filter(c => c.sex === "Female").length;
+  const updatePreviewCounts = () => {
+    const newCount = candidates.filter(c => !c.alreadyEnrolled).length;
+    const sexFixCount = candidates.filter(c => c.sexChanged).length;
+    const maleCount = candidates.filter(c => c.sex === "Male").length;
+    const femaleCount = candidates.filter(c => c.sex === "Female").length;
 
-  document.getElementById("sf1SummarySubtitle").innerHTML =
-    `Found <strong>${candidates.length}</strong> learners (${maleCount} Male, ${femaleCount} Female) — <strong>${newCount}</strong> new to import into <strong>${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}</strong>.`;
+    document.getElementById("sf1SummarySubtitle").innerHTML =
+      `Detected <strong>${candidates.length}</strong> learners (<strong>${maleCount} Male</strong>, <strong>${femaleCount} Female</strong>) — ` +
+      `<strong>${newCount}</strong> new` +
+      (sexFixCount > 0 ? `, <strong>${sexFixCount}</strong> sex update(s) ready` : "") +
+      ` for <strong>${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}</strong>.`;
+  };
 
-  tbody.innerHTML = candidates.map((c, idx) => `
-    <tr>
-      <td><input type="checkbox" class="sf1-row-cb" data-idx="${idx}" ${c.alreadyEnrolled ? "disabled" : "checked"} /></td>
-      <td>${idx + 1}</td>
-      <td style="font-family:monospace;">${c.lrn}</td>
-      <td><strong>${escapeHtml(c.fullName)}</strong></td>
-      <td>${c.sex}</td>
-      <td>${c.alreadyEnrolled
-        ? '<span class="pill connecting">Already Enrolled</span>'
-        : '<span class="pill advancing">Ready to Import</span>'}</td>
-    </tr>
-  `).join("");
+  updatePreviewCounts();
+
+  tbody.innerHTML = candidates.map((c, idx) => {
+    const shouldCheck = !c.alreadyEnrolled || c.sexChanged;
+    let statusBadge = '<span class="pill advancing">Ready to Import</span>';
+    if (c.sexChanged) {
+      statusBadge = '<span class="pill benchmarking">Update Sex</span>';
+    } else if (c.alreadyEnrolled) {
+      statusBadge = '<span class="pill connecting">Already Enrolled</span>';
+    }
+
+    return `
+      <tr>
+        <td><input type="checkbox" class="sf1-row-cb" data-idx="${idx}" ${shouldCheck ? "checked" : ""} /></td>
+        <td>${idx + 1}</td>
+        <td style="font-family:monospace;">${c.lrn}</td>
+        <td><strong>${escapeHtml(c.fullName)}</strong></td>
+        <td>
+          <select class="sf1-sex-select" data-idx="${idx}" style="padding:2px 6px;font-size:12px;">
+            <option value="Male" ${c.sex === "Male" ? "selected" : ""}>Male</option>
+            <option value="Female" ${c.sex === "Female" ? "selected" : ""}>Female</option>
+          </select>
+        </td>
+        <td>${statusBadge}</td>
+      </tr>
+    `;
+  }).join("");
+
+  tbody.querySelectorAll(".sf1-sex-select").forEach(sel => {
+    sel.addEventListener("change", (e) => {
+      const i = Number(e.target.dataset.idx);
+      parsedSF1Candidates[i].sex = e.target.value;
+      const cb = tbody.querySelector(`.sf1-row-cb[data-idx="${i}"]`);
+      if (cb) cb.checked = true;
+      updatePreviewCounts();
+    });
+  });
 
   modal.classList.remove("hidden");
 }
 
 function toggleAllSF1Rows(checked) {
-  document.querySelectorAll(".sf1-row-cb:not(:disabled)").forEach(cb => cb.checked = checked);
+  document.querySelectorAll(".sf1-row-cb").forEach(cb => cb.checked = checked);
 }
 
 function closeSF1Modal() {
@@ -980,13 +1073,13 @@ async function confirmSF1Import() {
   const statusBox = document.getElementById("sf1ImportStatus");
   if (selected.length === 0) {
     statusBox.className = "alert-error";
-    statusBox.textContent = "Please select at least one new learner to import.";
+    statusBox.textContent = "Please select at least one learner row to import or update.";
     return;
   }
 
   const btn = document.getElementById("confirmSF1Btn");
   btn.disabled = true;
-  btn.textContent = `Importing ${selected.length} Learners...`;
+  btn.textContent = `Processing ${selected.length} Learners...`;
 
   try {
     const res = await fetch(API_URL, {
