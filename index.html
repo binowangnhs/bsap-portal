@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:;" />
   <title>BSAP | Binowang Student Academic Portal</title>
   <link rel="stylesheet" href="style.css" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -21,6 +22,7 @@
       </div>
     </div>
     <div class="nav-actions">
+      <span id="sessionTimerBadge" class="security-pill hidden" title="Auto-logout after 15 minutes of inactivity">Protected Session</span>
       <span id="navRoleBadge" class="role-pill hidden">Student</span>
       <button id="openPwdModalBtn" class="btn-outline hidden" onclick="togglePasswordModal(true)">Change Password</button>
       <button id="logoutBtn" class="btn-outline hidden" onclick="logout()">Sign Out</button>
@@ -41,7 +43,7 @@
         <button type="button" class="role-tab" data-role="ICT_COORDINATOR" onclick="selectLoginRole('ICT_COORDINATOR')">ICT Coordinator</button>
       </div>
 
-      <form id="loginForm">
+      <form id="loginForm" autocomplete="off">
         <div class="form-group">
           <label id="userIdLabel" for="userIdInput">Learner Reference Number (LRN)</label>
           <input type="text" id="userIdInput" placeholder="e.g. 123456789012" required />
@@ -64,7 +66,8 @@
       </form>
 
       <div class="portal-footer-note">
-        Aligned with <strong>DepEd Order No. 015, s. 2026</strong> Revised Classroom Assessment Guidelines.
+        Protected under <strong>Republic Act No. 10173 (Data Privacy Act of 2012)</strong> &bull;
+        <a href="#" class="privacy-link" onclick="togglePrivacyModal(true); return false;">Data Security &amp; Privacy Notice</a>
       </div>
     </div>
   </main>
@@ -200,7 +203,7 @@
       </div>
     </section>
 
-    <!-- A4 Consolidated Grade Matrix Table (Unfrozen Panes, Font Size 11) -->
+    <!-- A4 Consolidated Grade Matrix Table -->
     <section class="card matrix-card">
       <div class="table-responsive">
         <table id="consolidatedMatrixTable" class="consolidated-table">
@@ -303,19 +306,19 @@
   <div id="passwordModal" class="modal-backdrop hidden">
     <div class="card modal-card">
       <h3>Change Portal Password</h3>
-      <p class="subtitle">Choose a new password with at least 6 characters.</p>
+      <p class="subtitle">Choose a strong password with at least 8 characters.</p>
       <form id="changePasswordForm">
         <div class="form-group">
           <label for="curPwd">Current Password</label>
           <input type="password" id="curPwd" required />
         </div>
         <div class="form-group">
-          <label for="newPwd">New Password</label>
-          <input type="password" id="newPwd" minlength="6" required />
+          <label for="newPwd">New Password (Min. 8 characters)</label>
+          <input type="password" id="newPwd" minlength="8" required />
         </div>
         <div class="form-group">
           <label for="confirmPwd">Confirm New Password</label>
-          <input type="password" id="confirmPwd" minlength="6" required />
+          <input type="password" id="confirmPwd" minlength="8" required />
         </div>
         <div id="pwdStatusMsg" class="hidden"></div>
         <div class="modal-actions">
@@ -358,8 +361,8 @@
             <input type="text" id="regSchoolYear" value="2026-2027" required />
           </div>
           <div class="form-group">
-            <label for="regCustomPwd">Password (Optional)</label>
-            <input type="text" id="regCustomPwd" placeholder="Auto if blank" />
+            <label for="regCustomPwd">Password (Min 8 chars)</label>
+            <input type="text" id="regCustomPwd" minlength="8" placeholder="Auto if blank" />
           </div>
         </div>
 
@@ -367,7 +370,7 @@
 
         <div id="regCredentialBox" class="credential-box hidden">
           <div class="cred-header">
-            <span>Learner Portal Credentials Ready</span>
+            <span>Learner Portal Credentials Ready (Copy Now — Hashed on Server)</span>
             <button type="button" class="btn-copy" onclick="copyNewStudentCredentials()">Copy Slip</button>
           </div>
           <p id="credDetailsText"></p>
@@ -451,6 +454,25 @@
         <button type="button" id="confirmSF1Btn" class="btn-primary" onclick="confirmSF1Import()">
           Import Selected Learners
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 5: RA 10173 DATA PRIVACY & SECURITY NOTICE
+       ========================================================= -->
+  <div id="privacyModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-wide">
+      <h3>Data Privacy &amp; Information Security Notice</h3>
+      <p class="subtitle">Binowang National High School &bull; Republic Act No. 10173</p>
+      <div class="privacy-body">
+        <p><strong>1. Lawful Basis &amp; Purpose:</strong> Learner Reference Numbers (LRNs), names, and academic ratings are processed strictly for official classroom assessment and reporting under <strong>DepEd Order No. 015, s. 2026</strong>.</p>
+        <p><strong>2. Cryptographic &amp; Access Safeguards:</strong> All account passwords are encrypted using salted <strong>SHA-256</strong> hashing. Sessions use expiring UUID tokens with automatic 15-minute inactivity sign-out and 5-attempt brute-force lockout protection.</p>
+        <p><strong>3. Accountability &amp; Audit Trail:</strong> All roster updates, SF1 imports, and grade publications are recorded in an immutable institutional audit log.</p>
+        <p><strong>4. Data Subject Rights:</strong> Learners and parents may request record verification or correction through their assigned Section Adviser or the School Data Protection Officer (DPO).</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn-primary" onclick="togglePrivacyModal(false)">I Understand</button>
       </div>
     </div>
   </div>
