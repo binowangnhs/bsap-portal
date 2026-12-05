@@ -18,7 +18,7 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
   box-shadow: 0 2px 8px rgba(0,0,0,0.12);
 }
 .nav-brand { display: flex; align-items: center; gap: 0.9rem; }
-.nav-actions { display: flex; align-items: center; gap: 0.6rem; }
+.nav-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .logo-badge {
   background: #facc15; color: var(--primary); font-weight: 800;
   padding: 0.5rem 0.8rem; border-radius: 8px; font-size: 1rem;
@@ -28,6 +28,10 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
 .role-pill {
   background: rgba(255,255,255,0.16); padding: 0.3rem 0.7rem;
   border-radius: 999px; font-size: 0.76rem; font-weight: 700;
+}
+.security-pill {
+  background: #166534; color: #dcfce7; border: 1px solid #22c55e;
+  padding: 0.28rem 0.65rem; border-radius: 999px; font-size: 0.73rem; font-weight: 700;
 }
 
 .container { max-width: 1180px; margin: 1.5rem auto; padding: 0 1rem; }
@@ -101,7 +105,9 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
 
 .alert-error { background: #fee2e2; color: #b91c1c; padding: 0.7rem; border-radius: 7px; font-size: 0.84rem; margin-bottom: 0.9rem; }
 .alert-success { background: #dcfce7; color: #166534; padding: 0.7rem; border-radius: 7px; font-size: 0.84rem; margin-bottom: 0.9rem; }
-.portal-footer-note { margin-top: 1.3rem; padding-top: 0.9rem; border-top: 1px solid #e2e8f0; font-size: 0.78rem; color: var(--muted); text-align: center; }
+.portal-footer-note { margin-top: 1.3rem; padding-top: 0.9rem; border-top: 1px solid #e2e8f0; font-size: 0.76rem; color: var(--muted); text-align: center; line-height: 1.5; }
+.privacy-link { color: var(--primary-light); font-weight: 700; text-decoration: underline; }
+.privacy-body p { font-size: 0.84rem; color: #334155; margin-bottom: 0.75rem; line-height: 1.5; }
 
 /* Profile & Summary */
 .profile-banner { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; }
@@ -172,7 +178,6 @@ kbd {
   padding: 0.08rem 0.35rem; font-size: 0.72rem; font-weight: 700; color: var(--text);
 }
 
-/* Unfrozen Matrix Table - Font Size 11px */
 .matrix-card { padding: 0.5rem; }
 .consolidated-table {
   width: 100%;
@@ -219,7 +224,6 @@ kbd {
 .col-desc { width: 82px; text-align: center; }
 .col-actions { width: 62px; text-align: center; white-space: nowrap; }
 
-/* Row Action Buttons (Edit & Delete Student LRN/Name) */
 .btn-row-edit, .btn-row-del {
   border: 1px solid #cbd5e1;
   background: #f8fafc;
@@ -235,7 +239,6 @@ kbd {
 .btn-row-del { color: #b91c1c; }
 .btn-row-del:hover { background: #fee2e2; border-color: #dc2626; }
 
-/* Male / Female Section Banner Row */
 .sex-banner-row td {
   background: #e2e8f0 !important;
   color: #0f172a;
@@ -245,7 +248,6 @@ kbd {
   padding: 4px 6px;
 }
 
-/* Crosshair Guide Highlighting */
 .consolidated-table thead th.active-col {
   background: #facc15 !important;
   color: #1e3a8a !important;
@@ -261,7 +263,6 @@ kbd {
   color: #1e3a8a;
 }
 
-/* Compact Font-11 Grade Cell Inputs */
 .matrix-grade-input {
   width: 46px !important;
   height: 22px;
@@ -318,7 +319,7 @@ kbd {
 /* Modals */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: flex; justify-content: center; align-items: center; padding: 1rem; z-index: 100; }
 .modal-card { width: 100%; max-width: 400px; margin-bottom: 0; }
-.modal-wide { max-width: 500px; }
+.modal-wide { max-width: 520px; }
 .modal-xl { max-width: 760px; }
 .modal-card h3 { color: var(--primary); margin-bottom: 0.3rem; }
 .modal-actions { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1rem; }
@@ -342,7 +343,6 @@ kbd {
   .charts-grid, .form-row-3 { grid-template-columns: 1fr; }
 }
 
-/* Exact A4 Landscape Print Configuration */
 @page {
   size: A4 landscape;
   margin: 8mm;
