@@ -385,12 +385,12 @@
   </div>
 
   <!-- =========================================================
-       MODAL 3: EDIT STUDENT LRN & NAME (ADVISERS)
+       MODAL 3: EDIT STUDENT LRN, NAME & RESET PASSWORD (ADVISERS)
        ========================================================= -->
   <div id="editStudentModal" class="modal-backdrop hidden">
     <div class="card modal-card modal-wide">
-      <h3>Edit Learner LRN &amp; Name</h3>
-      <p class="subtitle">Updating record in <strong id="editSectionLabel">Grade 9 - Kalaw</strong></p>
+      <h3>Edit Learner &amp; Account Security</h3>
+      <p class="subtitle">Managing record in <strong id="editSectionLabel">Grade 9 - Kalaw</strong></p>
 
       <form id="editStudentForm">
         <input type="hidden" id="editOldLrn" />
@@ -416,10 +416,34 @@
         <div id="editStatusMsg" class="hidden"></div>
 
         <div class="modal-actions">
-          <button type="button" class="btn-secondary" onclick="closeEditStudentModal()">Cancel</button>
+          <button type="button" class="btn-secondary" onclick="closeEditStudentModal()">Close</button>
           <button type="submit" id="editSubmitBtn" class="btn-primary">Save Learner Details</button>
         </div>
       </form>
+
+      <!-- One-Click Student Password Reset Section -->
+      <div class="reset-pwd-section">
+        <h4>Reset Student Portal Password</h4>
+        <p class="reset-sub">Issues a new encrypted password if the learner forgot their login credentials.</p>
+
+        <div class="reset-row">
+          <input type="text" id="editResetCustomPwd" minlength="8" placeholder="Optional custom password (min 8 chars) or leave blank for auto" />
+          <button type="button" id="resetStudentPwdBtn" class="btn-warning" onclick="handleResetStudentPasswordClick()">
+            Reset Password
+          </button>
+        </div>
+
+        <div id="editCredBox" class="credential-box hidden" style="margin-top:0.75rem;margin-bottom:0;">
+          <div class="cred-header">
+            <span>New Temporary Password Issued (Encrypted on Server)</span>
+            <div style="display:flex;gap:0.35rem;">
+              <button type="button" class="btn-copy" onclick="copyResetStudentCredentials()">Copy Slip</button>
+              <button type="button" class="btn-copy" onclick="printSingleResetSlip()">Print Slip</button>
+            </div>
+          </div>
+          <p id="editCredDetailsText"></p>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -468,11 +492,38 @@
       <div class="privacy-body">
         <p><strong>1. Lawful Basis &amp; Purpose:</strong> Learner Reference Numbers (LRNs), names, and academic ratings are processed strictly for official classroom assessment and reporting under <strong>DepEd Order No. 015, s. 2026</strong>.</p>
         <p><strong>2. Cryptographic &amp; Access Safeguards:</strong> All account passwords are encrypted using salted <strong>SHA-256</strong> hashing. Sessions use expiring UUID tokens with automatic 15-minute inactivity sign-out and 5-attempt brute-force lockout protection.</p>
-        <p><strong>3. Accountability &amp; Audit Trail:</strong> All roster updates, SF1 imports, and grade publications are recorded in an immutable institutional audit log.</p>
+        <p><strong>3. Accountability &amp; Audit Trail:</strong> All roster updates, SF1 imports, password resets, and grade publications are recorded in an immutable institutional audit log.</p>
         <p><strong>4. Data Subject Rights:</strong> Learners and parents may request record verification or correction through their assigned Section Adviser or the School Data Protection Officer (DPO).</p>
       </div>
       <div class="modal-actions">
         <button type="button" class="btn-primary" onclick="togglePrivacyModal(false)">I Understand</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 6: PRINTABLE LEARNER LOGIN SLIPS (POST-SF1 IMPORT / RESET)
+       ========================================================= -->
+  <div id="sf1CredentialsModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-xl">
+      <div class="slips-modal-header no-print">
+        <div>
+          <h3 id="slipsModalTitle">Learner Portal Login Slips Ready</h3>
+          <p class="subtitle" id="slipsModalSubtitle">
+            Save, download, or print these slips now. Passwords are encrypted with SHA-256 on the server and cannot be viewed again once closed.
+          </p>
+        </div>
+        <div class="slips-toolbar">
+          <button type="button" class="btn-secondary" onclick="copyAllSF1Credentials()">Copy All</button>
+          <button type="button" class="btn-secondary" onclick="downloadSF1CredentialsExcel()">Download Excel (.xlsx)</button>
+          <button type="button" class="btn-primary" style="width:auto;padding:0.55rem 1rem;" onclick="printLoginSlips()">Print Login Slips</button>
+        </div>
+      </div>
+
+      <div id="printableSlipsGrid" class="login-slips-grid"></div>
+
+      <div class="modal-actions no-print">
+        <button type="button" class="btn-secondary" onclick="closeSF1CredentialsModal()">Done &amp; Close</button>
       </div>
     </div>
   </div>
