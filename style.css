@@ -103,6 +103,13 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
 }
 .btn-sf1:hover { background: #115e59; }
 
+.btn-warning {
+  background: #b45309; color: #fff; border: none;
+  padding: 0.58rem 0.9rem; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 0.82rem;
+  white-space: nowrap;
+}
+.btn-warning:hover { background: #92400e; }
+
 .alert-error { background: #fee2e2; color: #b91c1c; padding: 0.7rem; border-radius: 7px; font-size: 0.84rem; margin-bottom: 0.9rem; }
 .alert-success { background: #dcfce7; color: #166534; padding: 0.7rem; border-radius: 7px; font-size: 0.84rem; margin-bottom: 0.9rem; }
 .portal-footer-note { margin-top: 1.3rem; padding-top: 0.9rem; border-top: 1px solid #e2e8f0; font-size: 0.76rem; color: var(--muted); text-align: center; line-height: 1.5; }
@@ -154,7 +161,7 @@ th { background: #f8fafc; font-weight: 700; color: var(--muted); font-size: 0.75
 .emerging { background: #fee2e2; color: #991b1b; }
 
 /* =========================================================
-   A4 CONSOLIDATED SPREADSHEET MATRIX (UNFROZEN PANES, FONT SIZE 11)
+   A4 CONSOLIDATED SPREADSHEET MATRIX
    ========================================================= */
 .adviser-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 .save-btn { width: auto; padding: 0.52rem 1rem; background: #166534; font-size: 0.82rem; }
@@ -318,9 +325,9 @@ kbd {
 
 /* Modals */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(15,23,42,0.55); display: flex; justify-content: center; align-items: center; padding: 1rem; z-index: 100; }
-.modal-card { width: 100%; max-width: 400px; margin-bottom: 0; }
-.modal-wide { max-width: 520px; }
-.modal-xl { max-width: 760px; }
+.modal-card { width: 100%; max-width: 400px; margin-bottom: 0; max-height: 92vh; overflow-y: auto; }
+.modal-wide { max-width: 540px; }
+.modal-xl { max-width: 840px; }
 .modal-card h3 { color: var(--primary); margin-bottom: 0.3rem; }
 .modal-actions { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1rem; }
 .modal-actions .btn-primary { width: auto; padding: 0.6rem 1.15rem; }
@@ -332,15 +339,107 @@ kbd {
   background: #f8fafc; border: 1px dashed #2563eb; border-radius: 8px;
   padding: 0.85rem; margin-bottom: 1rem; font-size: 0.85rem;
 }
-.cred-header { display: flex; justify-content: space-between; align-items: center; font-weight: 700; color: var(--primary); margin-bottom: 0.35rem; }
+.cred-header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-weight: 700; color: var(--primary); margin-bottom: 0.35rem; }
 .btn-copy { background: #dbeafe; color: #1e40af; border: none; padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.75rem; font-weight: 700; cursor: pointer; }
+.btn-copy:hover { background: #bfdbfe; }
+
+/* Reset Password Panel in Edit Modal */
+.reset-pwd-section {
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid #e2e8f0;
+}
+.reset-pwd-section h4 {
+  font-size: 0.9rem;
+  color: #92400e;
+  margin-bottom: 0.2rem;
+}
+.reset-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-bottom: 0.65rem;
+}
+.reset-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+/* Printable Login Slips Grid (Post-SF1 Import & Password Reset) */
+.slips-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 0.85rem;
+}
+.slips-toolbar {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.login-slips-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.75rem;
+  max-height: 56vh;
+  overflow-y: auto;
+  padding: 0.25rem;
+}
+.login-slip-card {
+  border: 1.5px dashed #64748b;
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+  background: #ffffff;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+.slip-school {
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--primary);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.slip-title {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #0f172a;
+  border-bottom: 1px solid #e2e8f0;
+  padding-bottom: 0.3rem;
+  margin-bottom: 0.45rem;
+}
+.slip-row {
+  font-size: 0.8rem;
+  margin-bottom: 0.22rem;
+  color: #1e293b;
+}
+.slip-code {
+  font-family: monospace;
+  font-size: 0.88rem;
+  font-weight: 800;
+  background: #f1f5f9;
+  padding: 0.1rem 0.38rem;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  color: #0f172a;
+}
+.slip-foot {
+  margin-top: 0.4rem;
+  padding-top: 0.3rem;
+  border-top: 1px dotted #cbd5e1;
+  font-size: 0.69rem;
+  color: var(--muted);
+}
 
 .hidden { display: none !important; }
 .spinner { width: 16px; height: 16px; border: 2px solid #fff; border-top-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 900px) {
-  .charts-grid, .form-row-3 { grid-template-columns: 1fr; }
+  .charts-grid, .form-row-3, .login-slips-grid { grid-template-columns: 1fr; }
+  .reset-row { flex-direction: column; align-items: stretch; }
 }
 
 @page {
@@ -349,10 +448,15 @@ kbd {
 }
 
 @media print {
-  .navbar, .no-print, .controls-bar, .legend-card, .modal-backdrop, .col-actions {
+  .navbar, .no-print, .controls-bar, .legend-card, .col-actions {
     display: none !important;
   }
   body { background: #fff; }
+
+  /* Default A4 Grade Matrix Printing */
+  body:not(.printing-slips) .modal-backdrop {
+    display: none !important;
+  }
   .a4-sheet-container {
     max-width: 100%;
     margin: 0;
@@ -369,5 +473,34 @@ kbd {
     background: transparent !important;
     width: 38px !important;
     height: auto;
+  }
+
+  /* Cut-Out Login Slips Printing Mode */
+  body.printing-slips #loginSection,
+  body.printing-slips #studentDashboard,
+  body.printing-slips #adviserDashboard,
+  body.printing-slips #ictDashboard,
+  body.printing-slips .modal-backdrop:not(#sf1CredentialsModal) {
+    display: none !important;
+  }
+  body.printing-slips #sf1CredentialsModal {
+    position: static !important;
+    background: #fff !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  body.printing-slips #sf1CredentialsModal .modal-card {
+    max-width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
+  body.printing-slips .login-slips-grid {
+    max-height: none !important;
+    overflow: visible !important;
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8mm !important;
   }
 }
