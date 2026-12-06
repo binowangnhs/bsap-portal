@@ -68,11 +68,11 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
 
 .form-group { margin-bottom: 1rem; }
 .form-group label { display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 0.32rem; }
-.form-group input, select, input[type="text"], input[type="number"] {
+.form-group input, select, textarea, input[type="text"], input[type="number"], input[type="file"] {
   width: 100%; padding: 0.6rem 0.7rem; border: 1px solid var(--border);
   border-radius: 7px; font-size: 0.9rem; background: #fff;
 }
-.form-group input:focus, select:focus { outline: none; border-color: var(--primary-light); }
+.form-group input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary-light); }
 
 .password-wrapper { position: relative; display: flex; }
 .password-wrapper button {
@@ -102,6 +102,12 @@ body { background: var(--bg); color: var(--text); line-height: 1.4; }
   padding: 0.52rem 0.9rem; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.82rem;
 }
 .btn-sf1:hover { background: #115e59; }
+
+.btn-import-grades {
+  background: #0369a1; color: #fff; border: none;
+  padding: 0.52rem 0.9rem; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.82rem;
+}
+.btn-import-grades:hover { background: #075985; }
 
 .btn-bulk-slips {
   background: #4338ca; color: #fff; border: none;
@@ -338,12 +344,65 @@ kbd {
 .modal-card { width: 100%; max-width: 400px; margin-bottom: 0; max-height: 92vh; overflow-y: auto; }
 .modal-wide { max-width: 540px; }
 .modal-xl { max-width: 900px; }
+.modal-xxl { max-width: 1100px; }
 .modal-card h3 { color: var(--primary); margin-bottom: 0.3rem; }
-.modal-actions { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1rem; }
+.modal-actions { display: flex; gap: 0.75rem; justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
 .modal-actions .btn-primary { width: auto; padding: 0.6rem 1.15rem; }
 
 .form-row-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.75rem; }
 .sf1-preview-scroll { max-height: 360px; overflow-y: auto; border: 1px solid #e2e8f0; border-radius: 8px; }
+
+/* Summary of Grades Importer Styles */
+.import-controls-grid {
+  display: grid;
+  grid-template-columns: 165px 1fr 200px;
+  gap: 0.75rem;
+  align-items: end;
+  margin-bottom: 0.75rem;
+}
+.paste-details-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 0.55rem 0.8rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.82rem;
+}
+.paste-details-box summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--primary-light);
+}
+.matched-subjects-box {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.8rem;
+  font-size: 0.82rem;
+  color: #166534;
+}
+.subj-chip {
+  display: inline-block;
+  background: #dcfce7;
+  border: 1px solid #86efac;
+  color: #14532d;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  margin: 0.15rem 0.25rem 0.15rem 0;
+}
+.import-preview-table th,
+.import-preview-table td {
+  padding: 0.45rem 0.55rem;
+  font-size: 0.8rem;
+}
+.student-match-select {
+  padding: 0.25rem 0.45rem !important;
+  font-size: 0.78rem !important;
+  min-width: 190px;
+}
 
 .credential-box {
   background: #f8fafc; border: 1px dashed #2563eb; border-radius: 8px;
@@ -476,7 +535,7 @@ kbd {
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media (max-width: 900px) {
-  .charts-grid, .form-row-3, .login-slips-grid { grid-template-columns: 1fr; }
+  .charts-grid, .form-row-3, .login-slips-grid, .import-controls-grid { grid-template-columns: 1fr; }
   .reset-row { flex-direction: column; align-items: stretch; }
 }
 
