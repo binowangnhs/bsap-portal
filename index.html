@@ -157,6 +157,9 @@
         <button type="button" class="btn-sf1" onclick="document.getElementById('sf1FileInput').click()">
           Import School Form 1 (SF1)
         </button>
+        <button type="button" class="btn-bulk-slips" onclick="openBulkSlipsSelectorModal()">
+          Bulk Login Slips (8/A4)
+        </button>
         <button type="button" class="btn-secondary" onclick="toggleRegisterModal(true)">
           + Add Student
         </button>
@@ -502,28 +505,69 @@
   </div>
 
   <!-- =========================================================
-       MODAL 6: PRINTABLE LEARNER LOGIN SLIPS (POST-SF1 IMPORT / RESET)
+       MODAL 6: 8-PER-A4 PRINTABLE & DOWNLOADABLE LEARNER LOGIN SLIPS
        ========================================================= -->
   <div id="sf1CredentialsModal" class="modal-backdrop hidden">
     <div class="card modal-card modal-xl">
       <div class="slips-modal-header no-print">
         <div>
-          <h3 id="slipsModalTitle">Learner Portal Login Slips Ready</h3>
+          <h3 id="slipsModalTitle">Learner Portal Login Slips (8 Per A4 Bond Paper)</h3>
           <p class="subtitle" id="slipsModalSubtitle">
-            Save, download, or print these slips now. Passwords are encrypted with SHA-256 on the server and cannot be viewed again once closed.
+            Arranged 2 columns &times; 4 rows (8 slips per A4 sheet). Download or print now before closing.
           </p>
         </div>
         <div class="slips-toolbar">
           <button type="button" class="btn-secondary" onclick="copyAllSF1Credentials()">Copy All</button>
+          <button type="button" class="btn-secondary" onclick="downloadA4PrintableHTML()">Download A4 Print File (.html)</button>
           <button type="button" class="btn-secondary" onclick="downloadSF1CredentialsExcel()">Download Excel (.xlsx)</button>
-          <button type="button" class="btn-primary" style="width:auto;padding:0.55rem 1rem;" onclick="printLoginSlips()">Print Login Slips</button>
+          <button type="button" class="btn-primary" style="width:auto;padding:0.55rem 1rem;" onclick="printLoginSlips()">Print 8-Per-A4 Slips</button>
         </div>
       </div>
 
-      <div id="printableSlipsGrid" class="login-slips-grid"></div>
+      <div id="printableSlipsContainer" class="printable-slips-wrapper"></div>
 
       <div class="modal-actions no-print">
         <button type="button" class="btn-secondary" onclick="closeSF1CredentialsModal()">Done &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 7: BULK SECTION LOGIN SLIPS GENERATOR (SELECT LEARNERS)
+       ========================================================= -->
+  <div id="bulkSlipsSelectModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-xl">
+      <h3>Bulk Generate Learner Login Slips (8 Per A4 Bond Paper)</h3>
+      <p class="subtitle" id="bulkSlipsSummarySubtitle">
+        Select learners below to generate fresh encrypted passwords and a ready-to-print 8-per-A4 cut-out sheet.
+      </p>
+
+      <div class="alert-info-note">
+        <strong>Security Note:</strong> Because existing passwords are encrypted with one-way SHA-256 hashes, generating slips issues a new temporary password for each checked learner. Untick any learner who already signed in with their own password.
+      </div>
+
+      <div class="table-responsive sf1-preview-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:40px;"><input type="checkbox" id="bulkSlipsSelectAll" checked onchange="toggleAllBulkSlipRows(this.checked)" /></th>
+              <th>#</th>
+              <th>Learner LRN</th>
+              <th>Learner Complete Name</th>
+              <th>Sex</th>
+            </tr>
+          </thead>
+          <tbody id="bulkSlipsSelectBody"></tbody>
+        </table>
+      </div>
+
+      <div id="bulkSlipsStatus" class="hidden" style="margin-top:0.8rem;"></div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" onclick="closeBulkSlipsSelectorModal()">Cancel</button>
+        <button type="button" id="confirmBulkSlipsBtn" class="btn-primary" onclick="confirmBulkGenerateSlips()">
+          Generate &amp; Open 8-Per-A4 Slips
+        </button>
       </div>
     </div>
   </div>
