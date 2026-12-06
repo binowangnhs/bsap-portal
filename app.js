@@ -19,7 +19,10 @@ let adviserSubjects = [];
 let activeAdviserTerm = "term1";
 let pendingEdits = {};
 let lastGeneratedCredText = "";
+let lastResetCredObj = null;
+let lastResetCredText = "";
 let parsedSF1Candidates = [];
+let latestIssuedSlips = [];
 
 // ICT Coordinator State
 let ictMonitoringData = null;
@@ -148,7 +151,6 @@ document.getElementById("loginForm").addEventListener("submit", async (e) => {
     const result = await response.json();
 
     if (result.status === "success") {
-      // Clear password field from memory immediately
       document.getElementById("passwordInput").value = "";
 
       sessionAuth = {
@@ -555,7 +557,7 @@ function renderConsolidatedMatrix() {
         <td id="row-avg-${st.lrn}" class="col-avg">${genAvg !== "" ? genAvg : "—"}</td>
         <td id="row-desc-${st.lrn}" class="col-desc">${desc.css ? `<span class="pill ${desc.css}">${desc.label}</span>` : "—"}</td>
         <td class="col-actions no-print">
-          <button type="button" class="btn-row-edit" title="Edit LRN or Name" onclick="openEditStudentModal('${st.lrn}')">Edit</button>
+          <button type="button" class="btn-row-edit" title="Edit Learner or Reset Password" onclick="openEditStudentModal('${st.lrn}')">Edit</button>
           <button type="button" class="btn-row-del" title="Delete Learner" onclick="confirmDeleteStudent('${st.lrn}')">Del</button>
         </td>
       </tr>`;
@@ -734,11 +736,14 @@ async function saveAdviserGrades() {
 }
 
 /* =========================================================
-   EDIT & DELETE STUDENT (LRN & COMPLETE NAME)
+   EDIT STUDENT, RESET PASSWORD & DELETE STUDENT
    ========================================================= */
 function openEditStudentModal(lrn) {
   const student = adviserRoster.find(s => s.lrn === lrn);
   if (!student) return;
+
+  lastResetCredObj = null;
+  lastResetCredText = "";
 
   document.getElementById("editSectionLabel").textContent =
     `${currentAdviserMeta.gradeLevel} - ${currentAdviserMeta.section}`;
@@ -746,7 +751,9 @@ function openEditStudentModal(lrn) {
   document.getElementById("editNewLrn").value = student.lrn;
   document.getElementById("editFullName").value = student.fullName;
   document.getElementById("editSex").value = student.sex || "Male";
+  document.getElementById("editResetCustomPwd").value = "";
   document.getElementById("editStatusMsg").classList.add("hidden");
+  document.getElementById("editCredBox").classList.add("hidden");
   document.getElementById("editStudentModal").classList.remove("hidden");
 }
 
@@ -798,6 +805,89 @@ document.getElementById("editStudentForm").addEventListener("submit", async (e) 
   }
 });
 
+async function handleResetStudentPasswordClick() {
+  const targetLrn = document.getElementById("editOldLrn").value.trim();
+  const studentName = document.getElementById("editFullName").value.trim();
+  const customPassword = document.getElementById("editResetCustomPwd").value.trim();
+
+  if (customPassword !== "" && customPassword.length < 8) {
+    alert("Custom temporary password must be at least 8 characters long.");
+    return;
+  }
+
+  const confirmed = confirm(
+    `Reset portal password for "${studentName}" (LRN: ${targetLrn})?\n\nTheir previous password will stop working immediately.`
+  );
+  if (!confirmed) return;
+
+  const btn = document.getElementById("resetStudentPwdBtn");
+  const credBox = document.getElementById("editCredBox");
+  const credText = document.getElementById("editCredDetailsText");
+  const statusBox = document.getElementById("editStatusMsg");
+
+  btn.disabled = true;
+  btn.textContent = "Resetting...";
+  statusBox.classList.add("hidden");
+
+  try {
+    const result = await postAuthenticatedAPI({
+      action: "resetStudentPassword",
+      lrn: targetLrn,
+      customPassword
+    });
+
+    if (result.status === "success") {
+      const c = result.credentials;
+      lastResetCredObj = c;
+      lastResetCredText =
+        `BSAP Password Reset Slip - ${c.fullName}\n` +
+        `Grade & Section: ${c.gradeLevel} - ${c.section}\n` +
+        `LRN: ${c.lrn}\n` +
+        `New Temporary Password: ${c.password}\n` +
+        `Portal: ${window.location.origin}${window.location.pathname}`;
+
+      credText.innerHTML =
+        `<strong>${escapeHtml(c.fullName)}</strong><br>` +
+        `LRN: <code>${c.lrn}</code> &bull; New Password: <code>${escapeHtml(c.password)}</code>`;
+      credBox.classList.remove("hidden");
+      document.getElementById("editResetCustomPwd").value = "";
+    } else {
+      statusBox.className = "alert-error";
+      statusBox.textContent = result.message;
+    }
+  } catch (err) {
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error while resetting student password.";
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Reset Password";
+  }
+}
+
+function copyResetStudentCredentials() {
+  if (!lastResetCredText) return;
+  navigator.clipboard.writeText(lastResetCredText).then(() => {
+    const btns = document.querySelectorAll("#editCredBox .btn-copy");
+    if (btns[0]) {
+      btns[0].textContent = "Copied!";
+      setTimeout(() => (btns[0].textContent = "Copy Slip"), 1800);
+    }
+  });
+}
+
+function printSingleResetSlip() {
+  if (!lastResetCredObj) return;
+  closeEditStudentModal();
+  openLoginSlipsModal(
+    [lastResetCredObj],
+    "Learner Password Reset Slip",
+    "Print or hand this slip to the learner. Advise them to change their password upon signing in."
+  );
+  setTimeout(() => printLoginSlips(), 200);
+}
+
 async function confirmDeleteStudent(lrn) {
   const student = adviserRoster.find(s => s.lrn === lrn);
   if (!student) return;
@@ -833,7 +923,7 @@ async function confirmDeleteStudent(lrn) {
 }
 
 /* =========================================================
-   SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER
+   SCHOOL FORM 1 (SF1) EXCEL / CSV IMPORTER & LOGIN SLIPS
    ========================================================= */
 function cleanLearnerName(raw) {
   let s = String(raw || "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -1149,6 +1239,15 @@ async function confirmSF1Import() {
         defaultSubjects: result.defaultSubjects
       });
       showAdviserAlert(result.message, "alert-success");
+
+      // Show Printable / Downloadable Login Slips for all newly imported learners
+      if (Array.isArray(result.issuedCredentials) && result.issuedCredentials.length > 0) {
+        openLoginSlipsModal(
+          result.issuedCredentials,
+          `SF1 Learner Login Slips (${result.issuedCredentials.length} New Accounts)`,
+          "Save, download, or print these slips now. Passwords are encrypted with SHA-256 on the server and cannot be viewed again once closed."
+        );
+      }
     } else {
       statusBox.className = "alert-error";
       statusBox.textContent = result.message;
@@ -1162,6 +1261,84 @@ async function confirmSF1Import() {
     btn.disabled = false;
     btn.textContent = "Import Selected Learners";
   }
+}
+
+/* =========================================================
+   PRINTABLE / DOWNLOADABLE LOGIN SLIPS MODAL LOGIC
+   ========================================================= */
+function openLoginSlipsModal(slipsList, titleText, subtitleText) {
+  latestIssuedSlips = slipsList || [];
+  if (latestIssuedSlips.length === 0) return;
+
+  document.getElementById("slipsModalTitle").textContent = titleText;
+  document.getElementById("slipsModalSubtitle").textContent = subtitleText;
+
+  const portalUrl = `${window.location.origin}${window.location.pathname}`;
+  const grid = document.getElementById("printableSlipsGrid");
+
+  grid.innerHTML = latestIssuedSlips.map(item => `
+    <div class="login-slip-card">
+      <div class="slip-school">BINOWANG NATIONAL HIGH SCHOOL &bull; BSAP</div>
+      <div class="slip-title">Learner Portal Login Slip (${escapeHtml(item.gradeLevel)} - ${escapeHtml(item.section)})</div>
+      <div class="slip-row">Learner: <strong>${escapeHtml(item.fullName)}</strong></div>
+      <div class="slip-row">LRN (Username): <span class="slip-code">${escapeHtml(item.lrn)}</span></div>
+      <div class="slip-row">Temp Password: <span class="slip-code">${escapeHtml(item.password)}</span></div>
+      <div class="slip-foot">Portal: ${escapeHtml(portalUrl)} &bull; Please change your password after signing in.</div>
+    </div>
+  `).join("");
+
+  document.getElementById("sf1CredentialsModal").classList.remove("hidden");
+}
+
+function closeSF1CredentialsModal() {
+  document.getElementById("sf1CredentialsModal").classList.add("hidden");
+  latestIssuedSlips = [];
+}
+
+function copyAllSF1Credentials() {
+  if (!latestIssuedSlips.length) return;
+  const portalUrl = `${window.location.origin}${window.location.pathname}`;
+  const text = latestIssuedSlips.map((c, i) =>
+    `${i + 1}. ${c.fullName} | ${c.gradeLevel} - ${c.section} | LRN: ${c.lrn} | Password: ${c.password}`
+  ).join("\n") + `\n\nPortal URL: ${portalUrl}`;
+
+  navigator.clipboard.writeText(text).then(() => {
+    const btns = document.querySelectorAll(".slips-toolbar .btn-secondary");
+    if (btns[0]) {
+      btns[0].textContent = "Copied!";
+      setTimeout(() => (btns[0].textContent = "Copy All"), 1800);
+    }
+  });
+}
+
+function downloadSF1CredentialsExcel() {
+  if (!latestIssuedSlips.length) return;
+  const portalUrl = `${window.location.origin}${window.location.pathname}`;
+  const aoa = [
+    ["BINOWANG NATIONAL HIGH SCHOOL — BSAP LEARNER LOGIN CREDENTIALS"],
+    ["CONFIDENTIAL: Distribute individual slips to learners only. Passwords are encrypted in the database."],
+    [],
+    ["No.", "Grade Level", "Section", "Sex", "Learner LRN", "Learner Complete Name", "Temporary Password", "Portal URL"]
+  ];
+
+  latestIssuedSlips.forEach((c, idx) => {
+    aoa.push([idx + 1, c.gradeLevel, c.section, c.sex || "", c.lrn, c.fullName, c.password, portalUrl]);
+  });
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  XLSX.utils.book_append_sheet(wb, ws, "Learner_Login_Slips");
+
+  const secName = (latestIssuedSlips[0].section || "Section").replace(/\s+/g, "_");
+  XLSX.writeFile(wb, `BSAP_Login_Slips_${secName}_2026.xlsx`);
+}
+
+function printLoginSlips() {
+  document.body.classList.add("printing-slips");
+  window.print();
+  setTimeout(() => {
+    document.body.classList.remove("printing-slips");
+  }, 500);
 }
 
 /* =========================================================
@@ -1316,9 +1493,11 @@ document.getElementById("registerStudentForm").addEventListener("submit", async 
 function copyNewStudentCredentials() {
   if (!lastGeneratedCredText) return;
   navigator.clipboard.writeText(lastGeneratedCredText).then(() => {
-    const btn = document.querySelector(".btn-copy");
-    btn.textContent = "Copied!";
-    setTimeout(() => (btn.textContent = "Copy Slip"), 1800);
+    const btn = document.querySelector("#regCredentialBox .btn-copy");
+    if (btn) {
+      btn.textContent = "Copied!";
+      setTimeout(() => (btn.textContent = "Copy Slip"), 1800);
+    }
   });
 }
 
