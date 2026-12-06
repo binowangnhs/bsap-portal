@@ -736,6 +736,104 @@ async function saveAdviserGrades() {
 }
 
 /* =========================================================
+   BULK SECTION LOGIN SLIPS SELECTOR (8 PER A4 BOND PAPER)
+   ========================================================= */
+function openBulkSlipsSelectorModal() {
+  if (!adviserRoster || adviserRoster.length === 0) {
+    showAdviserAlert("No enrolled learners in your section yet. Import SF1 or add learners first.", "alert-error");
+    return;
+  }
+
+  const sortedRoster = [...adviserRoster].sort((a, b) => {
+    const rA = (a.sex || "").toLowerCase() === "male" ? 0 : 1;
+    const rB = (b.sex || "").toLowerCase() === "male" ? 0 : 1;
+    if (rA !== rB) return rA - rB;
+    return a.fullName.localeCompare(b.fullName);
+  });
+
+  const pagesNeeded = Math.ceil(sortedRoster.length / 8);
+  document.getElementById("bulkSlipsSummarySubtitle").innerHTML =
+    `<strong>${sortedRoster.length}</strong> enrolled learners in <strong>${escapeHtml(currentAdviserMeta.gradeLevel)} - ${escapeHtml(currentAdviserMeta.section)}</strong> ` +
+    `(Maximized at <strong>8 slips per A4 bond paper</strong> = <strong>${pagesNeeded} A4 sheet${pagesNeeded > 1 ? "s" : ""}</strong>).`;
+
+  const tbody = document.getElementById("bulkSlipsSelectBody");
+  tbody.innerHTML = sortedRoster.map((st, idx) => `
+    <tr>
+      <td><input type="checkbox" class="bulk-slip-cb" data-lrn="${st.lrn}" checked /></td>
+      <td>${idx + 1}</td>
+      <td style="font-family:monospace;">${st.lrn}</td>
+      <td><strong>${escapeHtml(st.fullName)}</strong></td>
+      <td>${escapeHtml(st.sex || "Male")}</td>
+    </tr>
+  `).join("");
+
+  document.getElementById("bulkSlipsSelectAll").checked = true;
+  document.getElementById("bulkSlipsStatus").classList.add("hidden");
+  document.getElementById("bulkSlipsSelectModal").classList.remove("hidden");
+}
+
+function closeBulkSlipsSelectorModal() {
+  document.getElementById("bulkSlipsSelectModal").classList.add("hidden");
+}
+
+function toggleAllBulkSlipRows(checked) {
+  document.querySelectorAll(".bulk-slip-cb").forEach(cb => cb.checked = checked);
+}
+
+async function confirmBulkGenerateSlips() {
+  const selectedLrns = [];
+  document.querySelectorAll(".bulk-slip-cb:checked").forEach(cb => {
+    selectedLrns.push(cb.dataset.lrn);
+  });
+
+  const statusBox = document.getElementById("bulkSlipsStatus");
+  if (selectedLrns.length === 0) {
+    statusBox.className = "alert-error";
+    statusBox.textContent = "Please select at least one learner to generate login slips.";
+    return;
+  }
+
+  const confirmed = confirm(
+    `Generate fresh temporary passwords and 8-per-A4 login slips for ${selectedLrns.length} selected learner(s)?\n\n` +
+    `Their old passwords will be replaced with new encrypted passwords.`
+  );
+  if (!confirmed) return;
+
+  const btn = document.getElementById("confirmBulkSlipsBtn");
+  btn.disabled = true;
+  btn.textContent = `Generating ${selectedLrns.length} Slips...`;
+  statusBox.classList.add("hidden");
+
+  try {
+    const result = await postAuthenticatedAPI({
+      action: "bulkResetSectionPasswords",
+      lrns: selectedLrns
+    });
+
+    if (result.status === "success" && Array.isArray(result.issuedCredentials)) {
+      closeBulkSlipsSelectorModal();
+      const totalPages = Math.ceil(result.issuedCredentials.length / 8);
+      openLoginSlipsModal(
+        result.issuedCredentials,
+        `Bulk Learner Login Slips (${result.issuedCredentials.length} Learners • ${totalPages} A4 Sheet${totalPages > 1 ? "s" : ""})`,
+        "Maximized at 8 cut-out slips per A4 bond paper (2 columns × 4 rows). Download the A4 Print File, Excel workbook, or Print directly."
+      );
+    } else {
+      statusBox.className = "alert-error";
+      statusBox.textContent = result.message || "Unable to generate login slips.";
+    }
+  } catch (err) {
+    if (err.message !== "SESSION_EXPIRED") {
+      statusBox.className = "alert-error";
+      statusBox.textContent = "Network error while generating bulk login slips.";
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Generate & Open 8-Per-A4 Slips";
+  }
+}
+
+/* =========================================================
    EDIT STUDENT, RESET PASSWORD & DELETE STUDENT
    ========================================================= */
 function openEditStudentModal(lrn) {
@@ -1240,12 +1338,12 @@ async function confirmSF1Import() {
       });
       showAdviserAlert(result.message, "alert-success");
 
-      // Show Printable / Downloadable Login Slips for all newly imported learners
       if (Array.isArray(result.issuedCredentials) && result.issuedCredentials.length > 0) {
+        const totalPages = Math.ceil(result.issuedCredentials.length / 8);
         openLoginSlipsModal(
           result.issuedCredentials,
-          `SF1 Learner Login Slips (${result.issuedCredentials.length} New Accounts)`,
-          "Save, download, or print these slips now. Passwords are encrypted with SHA-256 on the server and cannot be viewed again once closed."
+          `SF1 Learner Login Slips (${result.issuedCredentials.length} New • ${totalPages} A4 Sheet${totalPages > 1 ? "s" : ""})`,
+          "Maximized at 8 cut-out slips per A4 bond paper (2 columns × 4 rows). Download or print before closing."
         );
       }
     } else {
@@ -1264,7 +1362,7 @@ async function confirmSF1Import() {
 }
 
 /* =========================================================
-   PRINTABLE / DOWNLOADABLE LOGIN SLIPS MODAL LOGIC
+   8-PER-A4 PRINTABLE & DOWNLOADABLE LOGIN SLIPS MODAL LOGIC
    ========================================================= */
 function openLoginSlipsModal(slipsList, titleText, subtitleText) {
   latestIssuedSlips = slipsList || [];
@@ -1274,19 +1372,41 @@ function openLoginSlipsModal(slipsList, titleText, subtitleText) {
   document.getElementById("slipsModalSubtitle").textContent = subtitleText;
 
   const portalUrl = `${window.location.origin}${window.location.pathname}`;
-  const grid = document.getElementById("printableSlipsGrid");
+  const container = document.getElementById("printableSlipsContainer");
+  const SLIPS_PER_A4 = 8;
+  const totalPages = Math.ceil(latestIssuedSlips.length / SLIPS_PER_A4);
 
-  grid.innerHTML = latestIssuedSlips.map(item => `
-    <div class="login-slip-card">
-      <div class="slip-school">BINOWANG NATIONAL HIGH SCHOOL &bull; BSAP</div>
-      <div class="slip-title">Learner Portal Login Slip (${escapeHtml(item.gradeLevel)} - ${escapeHtml(item.section)})</div>
-      <div class="slip-row">Learner: <strong>${escapeHtml(item.fullName)}</strong></div>
-      <div class="slip-row">LRN (Username): <span class="slip-code">${escapeHtml(item.lrn)}</span></div>
-      <div class="slip-row">Temp Password: <span class="slip-code">${escapeHtml(item.password)}</span></div>
-      <div class="slip-foot">Portal: ${escapeHtml(portalUrl)} &bull; Please change your password after signing in.</div>
-    </div>
-  `).join("");
+  let pagesHtml = "";
+  for (let p = 0; p < totalPages; p++) {
+    const chunk = latestIssuedSlips.slice(p * SLIPS_PER_A4, (p + 1) * SLIPS_PER_A4);
+    const startNum = p * SLIPS_PER_A4 + 1;
+    const endNum = p * SLIPS_PER_A4 + chunk.length;
 
+    const cardsHtml = chunk.map((item, idx) => `
+      <div class="login-slip-card">
+        <div>
+          <div class="slip-top-bar">
+            <span>BINOWANG NATIONAL HIGH SCHOOL &bull; BSAP</span>
+            <span class="slip-cut-icon">&#9986; #${startNum + idx}</span>
+          </div>
+          <div class="slip-title">Learner Portal Login Slip (${escapeHtml(item.gradeLevel)} - ${escapeHtml(item.section)})</div>
+          <div class="slip-row">Learner: <strong>${escapeHtml(item.fullName)}</strong></div>
+          <div class="slip-row">LRN (Username): <span class="slip-code">${escapeHtml(item.lrn)}</span></div>
+          <div class="slip-row">Temp Password: <span class="slip-code">${escapeHtml(item.password)}</span></div>
+        </div>
+        <div class="slip-foot">Portal: ${escapeHtml(portalUrl)} &bull; Change password after signing in.</div>
+      </div>
+    `).join("");
+
+    pagesHtml += `
+      <div class="a4-page-sheet">
+        <div class="a4-page-badge no-print">A4 Bond Paper ${p + 1} of ${totalPages} (Slips ${startNum}–${endNum} • 2&times;4 Layout)</div>
+        <div class="login-slips-grid">${cardsHtml}</div>
+      </div>
+    `;
+  }
+
+  container.innerHTML = pagesHtml;
   document.getElementById("sf1CredentialsModal").classList.remove("hidden");
 }
 
@@ -1311,10 +1431,171 @@ function copyAllSF1Credentials() {
   });
 }
 
+/**
+ * Downloads a standalone, offline-ready HTML file sized strictly at 8 slips per A4 bond paper
+ */
+function downloadA4PrintableHTML() {
+  if (!latestIssuedSlips.length) return;
+  const portalUrl = `${window.location.origin}${window.location.pathname}`;
+  const gradeLabel = latestIssuedSlips[0].gradeLevel || "";
+  const secLabel = latestIssuedSlips[0].section || "Section";
+  const SLIPS_PER_A4 = 8;
+  const totalPages = Math.ceil(latestIssuedSlips.length / SLIPS_PER_A4);
+
+  let sheetsMarkup = "";
+  for (let p = 0; p < totalPages; p++) {
+    const chunk = latestIssuedSlips.slice(p * SLIPS_PER_A4, (p + 1) * SLIPS_PER_A4);
+    const startNum = p * SLIPS_PER_A4 + 1;
+    const cards = chunk.map((item, idx) => `
+      <div class="slip">
+        <div>
+          <div class="top"><span>BINOWANG NATIONAL HIGH SCHOOL &bull; BSAP</span><span>&#9986; #${startNum + idx}</span></div>
+          <div class="sub">Learner Portal Login Slip (${escapeHtml(item.gradeLevel)} - ${escapeHtml(item.section)})</div>
+          <div class="row">Learner: <strong>${escapeHtml(item.fullName)}</strong></div>
+          <div class="row">LRN (Username): <span class="code">${escapeHtml(item.lrn)}</span></div>
+          <div class="row">Temp Password: <span class="code">${escapeHtml(item.password)}</span></div>
+        </div>
+        <div class="foot">Portal: ${escapeHtml(portalUrl)} &bull; Please change your password after signing in.</div>
+      </div>
+    `).join("");
+
+    sheetsMarkup += `<section class="a4-sheet"><div class="grid">${cards}</div></section>`;
+  }
+
+  const standaloneHtml = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>BSAP A4 Login Slips - ${escapeHtml(gradeLabel)} ${escapeHtml(secLabel)}</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: Arial, Helvetica, sans-serif; }
+  body { background: #e2e8f0; color: #0f172a; }
+  .toolbar {
+    background: #1e3a8a; color: #fff; padding: 12px 20px;
+    display: flex; justify-content: space-between; align-items: center;
+    position: sticky; top: 0; z-index: 10;
+  }
+  .toolbar button {
+    background: #facc15; color: #1e3a8a; border: none; padding: 8px 16px;
+    border-radius: 6px; font-weight: 800; cursor: pointer; font-size: 13px;
+  }
+  .a4-sheet {
+    width: 210mm; min-height: 297mm; padding: 8mm; margin: 12px auto;
+    background: #fff; box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    page-break-after: always; break-after: page;
+  }
+  .a4-sheet:last-child { page-break-after: auto; break-after: auto; }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 4mm;
+  }
+  .slip {
+    height: 66mm;
+    border: 1.2pt dashed #334155;
+    border-radius: 4px;
+    padding: 3.5mm 4.5mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    break-inside: avoid;
+  }
+  .top { display: flex; justify-content: space-between; font-size: 7.5pt; font-weight: 800; color: #1e3a8a; }
+  .sub { font-size: 8.5pt; font-weight: 700; border-bottom: 1px solid #cbd5e1; padding-bottom: 2px; margin: 2px 0 4px; }
+  .row { font-size: 9pt; margin-bottom: 3px; }
+  .code { font-family: monospace; font-size: 10pt; font-weight: 800; background: #f1f5f9; padding: 1px 5px; border: 1px solid #94a3b8; border-radius: 3px; }
+  .foot { font-size: 7pt; color: #475569; border-top: 1px dotted #94a3b8; padding-top: 2px; word-break: break-all; }
+  @page { size: A4 portrait; margin: 8mm; }
+  @media print {
+    body { background: #fff; }
+    .toolbar { display: none !important; }
+    .a4-sheet { width: auto; min-height: auto; padding: 0; margin: 0; box-shadow: none; }
+  }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <div><strong>BSAP 8-Per-A4 Cut-Out Login Slips</strong> &mdash; ${escapeHtml(gradeLabel)} - ${escapeHtml(secLabel)} (${latestIssuedSlips.length} Learners / ${totalPages} A4 Page${totalPages > 1 ? "s" : ""})</div>
+    <button onclick="window.print()">Print 8-Per-A4 Bond Paper</button>
+  </div>
+  ${sheetsMarkup}
+</body>
+</html>`;
+
+  const blob = new Blob([standaloneHtml], { type: "text/html;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `BSAP_8PerA4_Login_Slips_${secLabel.replace(/\s+/g, "_")}_2026.html`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Downloads an Excel workbook with:
+ *  1) A4_8Up_Print_Slips (2 columns x 4 rows per A4 page ready for Ctrl+P)
+ *  2) Master_Credentials_List (tabular list)
+ */
 function downloadSF1CredentialsExcel() {
   if (!latestIssuedSlips.length) return;
   const portalUrl = `${window.location.origin}${window.location.pathname}`;
-  const aoa = [
+  const secName = (latestIssuedSlips[0].section || "Section").replace(/\s+/g, "_");
+
+  // Sheet 1: 8-Up A4 Grid (2 columns x 4 slip blocks per A4 page)
+  const gridAoa = [];
+  const rowBreaks = [];
+  const rowsPerSlip = 6; // 5 content lines + 1 spacer row per slip -> 4 slips = 24 rows per A4 page
+
+  for (let i = 0; i < latestIssuedSlips.length; i += 2) {
+    const left = latestIssuedSlips[i];
+    const right = latestIssuedSlips[i + 1] || null;
+
+    gridAoa.push([
+      `BINOWANG NHS • BSAP LOGIN SLIP #${i + 1}`,
+      "",
+      right ? `BINOWANG NHS • BSAP LOGIN SLIP #${i + 2}` : ""
+    ]);
+    gridAoa.push([
+      `Learner: ${left.fullName}`,
+      "",
+      right ? `Learner: ${right.fullName}` : ""
+    ]);
+    gridAoa.push([
+      `Grade & Section: ${left.gradeLevel} - ${left.section}`,
+      "",
+      right ? `Grade & Section: ${right.gradeLevel} - ${right.section}` : ""
+    ]);
+    gridAoa.push([
+      `LRN: ${left.lrn}   |   Password: ${left.password}`,
+      "",
+      right ? `LRN: ${right.lrn}   |   Password: ${right.password}` : ""
+    ]);
+    gridAoa.push([
+      `Portal: ${portalUrl}`,
+      "",
+      right ? `Portal: ${portalUrl}` : ""
+    ]);
+    gridAoa.push(["", "", ""]); // Cut spacer row
+
+    const pairIndex = (i / 2) + 1;
+    if (pairIndex % 4 === 0 && i + 2 < latestIssuedSlips.length) {
+      rowBreaks.push({ r: pairIndex * rowsPerSlip - 1 });
+    }
+  }
+
+  const ws8Up = XLSX.utils.aoa_to_sheet(gridAoa);
+  ws8Up["!cols"] = [{ wch: 46 }, { wch: 3 }, { wch: 46 }];
+  if (rowBreaks.length > 0) {
+    ws8Up["!rows"] = [];
+    rowBreaks.forEach(b => {
+      ws8Up["!rows"][b.r] = { hpt: 14 };
+    });
+  }
+
+  // Sheet 2: Master Tabular List
+  const listAoa = [
     ["BINOWANG NATIONAL HIGH SCHOOL — BSAP LEARNER LOGIN CREDENTIALS"],
     ["CONFIDENTIAL: Distribute individual slips to learners only. Passwords are encrypted in the database."],
     [],
@@ -1322,15 +1603,19 @@ function downloadSF1CredentialsExcel() {
   ];
 
   latestIssuedSlips.forEach((c, idx) => {
-    aoa.push([idx + 1, c.gradeLevel, c.section, c.sex || "", c.lrn, c.fullName, c.password, portalUrl]);
+    listAoa.push([idx + 1, c.gradeLevel, c.section, c.sex || "", c.lrn, c.fullName, c.password, portalUrl]);
   });
 
-  const wb = XLSX.utils.book_new();
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  XLSX.utils.book_append_sheet(wb, ws, "Learner_Login_Slips");
+  const wsList = XLSX.utils.aoa_to_sheet(listAoa);
+  wsList["!cols"] = [
+    { wch: 6 }, { wch: 12 }, { wch: 14 }, { wch: 9 },
+    { wch: 16 }, { wch: 30 }, { wch: 18 }, { wch: 38 }
+  ];
 
-  const secName = (latestIssuedSlips[0].section || "Section").replace(/\s+/g, "_");
-  XLSX.writeFile(wb, `BSAP_Login_Slips_${secName}_2026.xlsx`);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws8Up, "A4_8Up_Print_Slips");
+  XLSX.utils.book_append_sheet(wb, wsList, "Master_Credentials_List");
+  XLSX.writeFile(wb, `BSAP_8PerA4_Login_Slips_${secName}_2026.xlsx`);
 }
 
 function printLoginSlips() {
