@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdn.sheetjs.com https://cdnjs.cloudflare.com; worker-src 'self' blob: https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data:;" />
   <title>BSAP | Binowang Student Academic Portal</title>
   <link rel="stylesheet" href="style.css" />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
 <body>
 
@@ -157,6 +158,9 @@
         <button type="button" class="btn-sf1" onclick="document.getElementById('sf1FileInput').click()">
           Import School Form 1 (SF1)
         </button>
+        <button type="button" class="btn-import-grades" onclick="openGradesImportModal()">
+          Import Summary of Grades
+        </button>
         <button type="button" class="btn-bulk-slips" onclick="openBulkSlipsSelectorModal()">
           Bulk Login Slips (8/A4)
         </button>
@@ -196,7 +200,7 @@
       <!-- Keyboard Guide & Active Cell Indicator -->
       <div class="keyboard-guide-bar">
         <div id="activeCellIndicator" class="active-cell-badge">
-          Click any subject cell below to begin encoding
+          Click any subject cell below or use <strong>Import Summary of Grades</strong> above
         </div>
         <div class="shortcut-hints">
           <span><kbd>Enter</kbd> or <kbd>→</kbd> Next Subject</span>
@@ -567,6 +571,75 @@
         <button type="button" class="btn-secondary" onclick="closeBulkSlipsSelectorModal()">Cancel</button>
         <button type="button" id="confirmBulkSlipsBtn" class="btn-primary" onclick="confirmBulkGenerateSlips()">
           Generate &amp; Open 8-Per-A4 Slips
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 8: UNIVERSAL SUMMARY OF GRADES IMPORTER (ANY FORMAT)
+       ========================================================= -->
+  <div id="gradesImportModal" class="modal-backdrop hidden">
+    <div class="card modal-card modal-xxl">
+      <h3>Import Summary of Grades per Term</h3>
+      <p class="subtitle" id="gradesImportSubtitle">
+        Upload any grade sheet or document (<strong>.xlsx, .xls, .csv, .ods, .docx, .pdf, .html, .txt</strong>) or paste a table. Grades automatically reflect when <strong>Full Names</strong> and <strong>Subjects</strong> match your section.
+      </p>
+
+      <div class="import-controls-grid">
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="importTargetTermSelect">1. Target Term to Populate</label>
+          <select id="importTargetTermSelect" onchange="reparseActiveGradesSource()">
+            <option value="term1">Term 1</option>
+            <option value="term2">Term 2</option>
+            <option value="term3">Term 3</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin-bottom:0;">
+          <label for="gradesFileInput">2. Upload Summary of Grades File / Document</label>
+          <input type="file" id="gradesFileInput" accept=".xlsx,.xls,.csv,.ods,.docx,.pdf,.html,.htm,.txt,.tsv" onchange="handleGradesFileSelected(event)" />
+        </div>
+
+        <div id="importSheetSelectorWrap" class="form-group hidden" style="margin-bottom:0;">
+          <label for="importSheetSelect">3. Worksheet / Tab</label>
+          <select id="importSheetSelect" onchange="reparseActiveGradesSource()"></select>
+        </div>
+      </div>
+
+      <!-- Optional Direct Paste Area -->
+      <details class="paste-details-box" id="pasteGradesDetails">
+        <summary>Or paste table directly from Excel, Word, PDF, or Google Sheets</summary>
+        <div style="margin-top:0.5rem;">
+          <textarea id="pasteGradesTextarea" rows="4" placeholder="Paste rows with Student Full Names and Subject columns here..."></textarea>
+          <div style="display:flex;justify-content:flex-end;margin-top:0.4rem;">
+            <button type="button" class="btn-secondary" onclick="parsePastedGradesText()">Parse Pasted Table</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- Matched Subjects Summary Strip -->
+      <div id="matchedSubjectsSummary" class="matched-subjects-box hidden"></div>
+
+      <!-- Live Match Preview Table -->
+      <div id="gradesPreviewWrapper" class="hidden">
+        <div class="table-responsive sf1-preview-scroll">
+          <table class="import-preview-table">
+            <thead id="gradesPreviewHead"></thead>
+            <tbody id="gradesPreviewBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="gradesImportStatus" class="hidden" style="margin-top:0.8rem;"></div>
+
+      <div class="modal-actions">
+        <button type="button" class="btn-secondary" onclick="closeGradesImportModal()">Cancel</button>
+        <button type="button" id="applyGridOnlyBtn" class="btn-secondary hidden" onclick="applyImportedGrades(false)">
+          Load into Grid Only
+        </button>
+        <button type="button" id="confirmGradesImportBtn" class="btn-primary hidden" onclick="applyImportedGrades(true)">
+          Import &amp; Publish Grades
         </button>
       </div>
     </div>
