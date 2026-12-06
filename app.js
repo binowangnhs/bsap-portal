@@ -3,6 +3,11 @@ const API_URL = "https://script.google.com/macros/s/AKfycbz5w2DgYDm-uxHASjEiPFsX
 
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000; // 15-minute auto-logout on inactivity
 
+if (window.pdfjsLib) {
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
 let activeRole = "STUDENT";
 let sessionAuth = null; // Stores ONLY { sessionToken, roleType, userId } — NEVER stores password
 let idleTimerHandle = null;
@@ -23,6 +28,10 @@ let lastResetCredObj = null;
 let lastResetCredText = "";
 let parsedSF1Candidates = [];
 let latestIssuedSlips = [];
+
+// Universal Summary of Grades Importer State
+let activeGradesSource = null; // { type: 'workbook' | 'rows', workbook?, rawRows?, fileName? }
+let parsedGradeImportPreview = null;
 
 // ICT Coordinator State
 let ictMonitoringData = null;
@@ -736,6 +745,893 @@ async function saveAdviserGrades() {
 }
 
 /* =========================================================
+   UNIVERSAL SUMMARY OF GRADES PER TERM IMPORTER (ANY FORMAT)
+   Matches Full Names & Subjects across .xlsx/.xls/.csv/.ods/.docx/.pdf/.html/.txt
+   ========================================================= */
+function openGradesImportModal() {
+  if (!adviserRoster || adviserRoster.length === 0) {
+    showAdviserAlert("Please enroll or import learners first before importing Summary of Grades.", "alert-error");
+    return;
+  }
+
+  activeGradesSource = null;
+  parsedGradeImportPreview = null;
+
+  const termSelect = document.getElementById("importTargetTermSelect");
+  if (["term1", "term2", "term3"].includes(activeAdviserTerm)) {
+    termSelect.value = activeAdviserTerm;
+  } else {
+    termSelect.value = "term1";
+  }
+
+  document.getElementById("gradesFileInput").value = "";
+  document.getElementById("pasteGradesTextarea").value = "";
+  document.getElementById("pasteGradesDetails").open = false;
+  document.getElementById("importSheetSelectorWrap").classList.add("hidden");
+  document.getElementById("matchedSubjectsSummary").classList.add("hidden");
+  document.getElementById("gradesPreviewWrapper").classList.add("hidden");
+  document.getElementById("gradesImportStatus").classList.add("hidden");
+  document.getElementById("applyGridOnlyBtn").classList.add("hidden");
+  document.getElementById("confirmGradesImportBtn").classList.add("hidden");
+
+  document.getElementById("gradesImportModal").classList.remove("hidden");
+}
+
+function closeGradesImportModal() {
+  document.getElementById("gradesImportModal").classList.add("hidden");
+  activeGradesSource = null;
+  parsedGradeImportPreview = null;
+}
+
+async function handleGradesFileSelected(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+
+  const statusBox = document.getElementById("gradesImportStatus");
+  statusBox.className = "alert-info-note";
+  statusBox.textContent = `Reading "${file.name}" and matching student full names & subjects...`;
+  statusBox.classList.remove("hidden");
+
+  try {
+    const ext = file.name.split(".").pop().toLowerCase();
+
+    if (["xlsx", "xls", "csv", "ods", "tsv"].includes(ext)) {
+      const buffer = await file.arrayBuffer();
+      const workbook = XLSX.read(new Uint8Array(buffer), { type: "array" });
+      activeGradesSource = { type: "workbook", workbook, fileName: file.name };
+      populateWorkbookSheetSelector(workbook);
+      reparseActiveGradesSource();
+    } else if (ext === "docx") {
+      const buffer = await file.arrayBuffer();
+      const rows = await extract2DRowsFromDocx(buffer);
+      activeGradesSource = { type: "rows", rawRows: rows, fileName: file.name };
+      document.getElementById("importSheetSelectorWrap").classList.add("hidden");
+      reparseActiveGradesSource();
+    } else if (ext === "pdf") {
+      const buffer = await file.arrayBuffer();
+      const rows = await extract2DRowsFromPdf(buffer);
+      activeGradesSource = { type: "rows", rawRows: rows, fileName: file.name };
+      document.getElementById("importSheetSelectorWrap").classList.add("hidden");
+      reparseActiveGradesSource();
+    } else {
+      // .html, .htm, .txt, or fallback text/table file
+      const text = await file.text();
+      const rows = extract2DRowsFromHtmlOrText(text);
+      activeGradesSource = { type: "rows", rawRows: rows, fileName: file.name };
+      document.getElementById("importSheetSelectorWrap").classList.add("hidden");
+      reparseActiveGradesSource();
+    }
+  } catch (err) {
+    statusBox.className = "alert-error";
+    statusBox.textContent = `Could not parse "${file.name}": ${err.message}`;
+  }
+}
+
+function parsePastedGradesText() {
+  const rawText = document.getElementById("pasteGradesTextarea").value.trim();
+  if (!rawText) return;
+  const rows = extract2DRowsFromHtmlOrText(rawText);
+  activeGradesSource = { type: "rows", rawRows: rows, fileName: "Pasted Table" };
+  document.getElementById("importSheetSelectorWrap").classList.add("hidden");
+  reparseActiveGradesSource();
+}
+
+function populateWorkbookSheetSelector(workbook) {
+  const wrap = document.getElementById("importSheetSelectorWrap");
+  const select = document.getElementById("importSheetSelect");
+  const targetTerm = document.getElementById("importTargetTermSelect").value;
+
+  if (!workbook.SheetNames || workbook.SheetNames.length <= 1) {
+    wrap.classList.add("hidden");
+    return;
+  }
+
+  select.innerHTML = workbook.SheetNames.map(name =>
+    `<option value="${escapeHtml(name)}">${escapeHtml(name)}</option>`
+  ).join("");
+
+  // Auto-select tab matching target term if present (e.g. "Term 1", "Q1", "1st")
+  const termRegex = targetTerm === "term1" ? /term\s*1|q1|1st|first/i
+    : targetTerm === "term2" ? /term\s*2|q2|2nd|second/i
+    : /term\s*3|q3|3rd|third/i;
+
+  const matchingTab = workbook.SheetNames.find(s => termRegex.test(s));
+  if (matchingTab) {
+    select.value = matchingTab;
+  }
+  wrap.classList.remove("hidden");
+}
+
+function reparseActiveGradesSource() {
+  if (!activeGradesSource) return;
+
+  const targetTerm = document.getElementById("importTargetTermSelect").value;
+  let rows = [];
+  let contextTitle = activeGradesSource.fileName || "";
+
+  if (activeGradesSource.type === "workbook") {
+    const wb = activeGradesSource.workbook;
+    const sheetSel = document.getElementById("importSheetSelect");
+    const chosenSheet = (wb.SheetNames.length > 1 && sheetSel.value) ? sheetSel.value : wb.SheetNames[0];
+    contextTitle += " " + chosenSheet;
+    const ws = wb.Sheets[chosenSheet];
+    rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+  } else {
+    rows = activeGradesSource.rawRows || [];
+  }
+
+  const preview = parseUniversalGradeSheetRows(rows, targetTerm, contextTitle);
+  parsedGradeImportPreview = preview;
+  renderGradesImportPreview(preview);
+}
+
+/* =========================================================
+   DOCX, PDF & HTML/TEXT 2D TABLE EXTRACTORS (CLIENT-SIDE)
+   ========================================================= */
+async function extract2DRowsFromDocx(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  const view = new DataView(arrayBuffer);
+  let xmlText = "";
+
+  // Scan ZIP local file headers for word/document.xml
+  let offset = 0;
+  while (offset + 30 < bytes.length) {
+    const sig = view.getUint32(offset, true);
+    if (sig !== 0x04034b50) break;
+
+    const method = view.getUint16(offset + 8, true);
+    const compSize = view.getUint32(offset + 18, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+
+    const fileName = new TextDecoder().decode(bytes.slice(offset + 30, offset + 30 + nameLen));
+    const dataStart = offset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compSize;
+
+    if (fileName === "word/document.xml") {
+      const compBytes = bytes.slice(dataStart, dataEnd);
+      if (method === 0) {
+        xmlText = new TextDecoder().decode(compBytes);
+      } else if (method === 8 && typeof DecompressionStream !== "undefined") {
+        const ds = new DecompressionStream("deflate-raw");
+        const writer = ds.writable.getWriter();
+        writer.write(compBytes);
+        writer.close();
+        const decompBuf = await new Response(ds.readable).arrayBuffer();
+        xmlText = new TextDecoder().decode(decompBuf);
+      }
+      break;
+    }
+    offset = dataEnd;
+  }
+
+  if (!xmlText) {
+    throw new Error("Unable to read word/document.xml inside the DOCX document.");
+  }
+
+  const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+  const rows = [];
+
+  // Extract all Word tables (<w:tbl>)
+  const tables = Array.from(doc.getElementsByTagNameNS("*", "tbl"));
+  tables.forEach(tbl => {
+    const trs = Array.from(tbl.getElementsByTagNameNS("*", "tr"));
+    trs.forEach(tr => {
+      const rowArr = [];
+      const tcs = Array.from(tr.getElementsByTagNameNS("*", "tc"));
+      tcs.forEach(tc => {
+        const textNodes = Array.from(tc.getElementsByTagNameNS("*", "t"));
+        const cellText = textNodes.map(t => t.textContent).join("").replace(/\s+/g, " ").trim();
+        const gridSpanEl = tc.getElementsByTagNameNS("*", "gridSpan")[0];
+        const span = gridSpanEl ? Math.max(1, Number(gridSpanEl.getAttribute("w:val") || gridSpanEl.getAttribute("val") || 1)) : 1;
+        rowArr.push(cellText);
+        for (let s = 1; s < span; s++) rowArr.push("");
+      });
+      if (rowArr.some(c => c !== "")) rows.push(rowArr);
+    });
+  });
+
+  // Also extract standalone paragraphs in case document uses lines instead of tables
+  const paragraphs = Array.from(doc.getElementsByTagNameNS("*", "p"));
+  paragraphs.forEach(p => {
+    if (p.closest("tbl")) return;
+    const textNodes = Array.from(p.getElementsByTagNameNS("*", "t"));
+    const line = textNodes.map(t => t.textContent).join("").trim();
+    if (line) {
+      const parts = line.includes("\t") ? line.split("\t") : line.split(/\s{2,}/);
+      rows.push(parts.map(x => x.trim()));
+    }
+  });
+
+  return rows;
+}
+
+async function extract2DRowsFromPdf(arrayBuffer) {
+  if (!window.pdfjsLib) {
+    throw new Error("PDF parser library failed to load. Please check internet connection or upload .xlsx/.csv/.docx.");
+  }
+  const pdf = await window.pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const allRows = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const lineBuckets = [];
+
+    content.items.forEach(item => {
+      const str = String(item.str || "").trim();
+      if (!str) return;
+      const x = item.transform[4];
+      const y = item.transform[5];
+
+      let bucket = lineBuckets.find(b => Math.abs(b.y - y) <= 3.5);
+      if (!bucket) {
+        bucket = { y, items: [] };
+        lineBuckets.push(bucket);
+      }
+      bucket.items.push({ x, str });
+    });
+
+    // Sort top-to-bottom (higher y first in PDF coordinate space)
+    lineBuckets.sort((a, b) => b.y - a.y);
+
+    lineBuckets.forEach(bucket => {
+      bucket.items.sort((a, b) => a.x - b.x);
+      // Merge tokens that are immediately adjacent horizontally, split on column gaps
+      const cols = [];
+      let prevEndX = null;
+      bucket.items.forEach(it => {
+        if (prevEndX !== null && (it.x - prevEndX) < 6) {
+          cols[cols.length - 1] += " " + it.str;
+        } else {
+          cols.push(it.str);
+        }
+        prevEndX = it.x + it.str.length * 4.5;
+      });
+      if (cols.length > 0) allRows.push(cols);
+    });
+  }
+
+  return allRows;
+}
+
+function extract2DRowsFromHtmlOrText(rawText) {
+  const trimmed = rawText.trim();
+  if (/<table[\s>]/i.test(trimmed)) {
+    const doc = new DOMParser().parseFromString(trimmed, "text/html");
+    const rows = [];
+    doc.querySelectorAll("tr").forEach(tr => {
+      const cells = [];
+      tr.querySelectorAll("th, td").forEach(cell => {
+        const span = Math.max(1, Number(cell.getAttribute("colspan") || 1));
+        cells.push(cell.textContent.replace(/\s+/g, " ").trim());
+        for (let s = 1; s < span; s++) cells.push("");
+      });
+      if (cells.some(c => c !== "")) rows.push(cells);
+    });
+    return rows;
+  }
+
+  // Plain text / CSV / TSV
+  return trimmed.split(/\r?\n/).map(line => {
+    if (line.includes("\t")) return line.split("\t").map(c => c.trim());
+    if (line.includes(",")) {
+      // Respect quoted CSV values like "DELA CRUZ, JUAN M.",90,91
+      const result = [];
+      let cur = "", inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') inQuotes = !inQuotes;
+        else if (ch === "," && !inQuotes) { result.push(cur.trim()); cur = ""; }
+        else cur += ch;
+      }
+      result.push(cur.trim());
+      return result;
+    }
+    return line.split(/\s{2,}/).map(c => c.trim());
+  }).filter(r => r.some(c => c !== ""));
+}
+
+/* =========================================================
+   UNIVERSAL SUBJECT & FULL-NAME MATCHING ENGINE
+   ========================================================= */
+function resolveSubjectAlias(rawHeader, portalSubjects) {
+  const clean = String(rawHeader || "")
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/[^a-zA-Z0-9&\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+
+  if (!clean || clean.length < 2) return null;
+
+  // Exclude non-subject summary/profile columns
+  const nonSubjects = [
+    "no", "num", "lrn", "name", "learner", "student", "sex", "gender",
+    "gen ave", "general average", "average", "ave", "final average",
+    "descriptor", "remarks", "remark", "rank", "status", "section", "grade level"
+  ];
+  if (nonSubjects.includes(clean)) return null;
+
+  // Strip trailing grade-level digits (e.g., "Filipino 9" -> "filipino")
+  const base = clean.replace(/\b(7|8|9|10|11|12|g7|g8|g9|g10|g11|g12)\b/g, "").replace(/\s+/g, " ").trim();
+
+  const aliasRules = [
+    // JHS Subjects
+    { canonical: "Filipino", patterns: [/^filipino$/, /^fil$/, /^asignaturang filipino$/] },
+    { canonical: "English", patterns: [/^english$/, /^eng$/] },
+    { canonical: "Mathematics", patterns: [/^mathematics$/, /^math$/, /^maths$/] },
+    { canonical: "Science", patterns: [/^science$/, /^sci$/, /^general science$/, /^gen sci$/] },
+    { canonical: "Araling Panlipunan", patterns: [/^araling panlipunan$/, /^aral pan$/, /^ap$/, /^social studies$/, /^soc stud$/] },
+    { canonical: "Values Education", patterns: [/^values education$/, /^values ed$/, /^val ed$/, /^values$/, /^esp$/, /^edukasyon sa pagpapakatao$/, /^gmrc$/] },
+    { canonical: "TLE", patterns: [/^tle$/, /^epp$/, /^technology and livelihood education$/, /^tvl$/] },
+    { canonical: "MAPEH", patterns: [/^mapeh$/, /^music arts pe health$/] },
+
+    // SHS GAS Subjects
+    { canonical: "Oral Communication", patterns: [/^oral communication$/, /^oral comm$/, /^oral com$/, /^oral communication in context$/] },
+    { canonical: "Komunikasyon at Pananaliksik", patterns: [/^komunikasyon at pananaliksik$/, /^komunikasyon$/, /^kompan$/, /^kom at pananaliksik$/] },
+    { canonical: "General Mathematics", patterns: [/^general mathematics$/, /^general math$/, /^gen math$/, /^genmath$/] },
+    { canonical: "Earth and Life Science", patterns: [/^earth and life science$/, /^earth & life science$/, /^earth and life$/, /^earth & life$/, /^els$/, /^earth science$/] },
+    { canonical: "Personal Development", patterns: [/^personal development$/, /^personal dev$/, /^perdev$/, /^pd$/, /^pansariling kaunlaran$/] },
+    { canonical: "UCSP", patterns: [/^ucsp$/, /^understanding culture society and politics$/, /^understanding culture$/] },
+    { canonical: "Applied Economics", patterns: [/^applied economics$/, /^applied econ$/, /^app econ$/, /^economics$/, /^econ$/] },
+    { canonical: "Organization and Management", patterns: [/^organization and management$/, /^organization & management$/, /^org and man$/, /^org & mgt$/, /^orgmgt$/, /^o&m$/] }
+  ];
+
+  for (const subj of portalSubjects) {
+    if (subj.toLowerCase() === base || subj.toLowerCase() === clean) return subj;
+  }
+
+  for (const rule of aliasRules) {
+    if (!portalSubjects.includes(rule.canonical)) continue;
+    if (rule.patterns.some(rx => rx.test(base) || rx.test(clean))) {
+      return rule.canonical;
+    }
+  }
+
+  // Fallback for SHS when teacher writes generic "Math" or "Science"
+  if (portalSubjects.includes("General Mathematics") && /^math(ematics)?$/.test(base)) {
+    return "General Mathematics";
+  }
+  if (portalSubjects.includes("Earth and Life Science") && /^sci(ence)?$/.test(base)) {
+    return "Earth and Life Science";
+  }
+
+  return null;
+}
+
+function normalizeNameProfile(rawName) {
+  let s = String(rawName || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/^\d+[\.\)\-:\s]+/, "") // Strip leading row numbers like "1. "
+    .replace(/\./g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toUpperCase();
+
+  // Normalize Filipino compound surnames
+  s = s.replace(/\bDE LA\b/g, "DELA")
+       .replace(/\bDE LOS\b/g, "DELOS")
+       .replace(/\bSAN\s+/g, "SAN")
+       .replace(/\bSTA\s+/g, "STA");
+
+  const suffixes = new Set(["JR", "SR", "II", "III", "IV", "V"]);
+  let surname = "";
+  let givenTokens = [];
+
+  if (s.includes(",")) {
+    const parts = s.split(",").map(p => p.trim()).filter(Boolean);
+    surname = parts[0].replace(/[^A-Z0-9\s]/g, "").trim();
+    const rest = parts.slice(1).join(" ").replace(/[^A-Z0-9\s]/g, " ").trim();
+    givenTokens = rest.split(/\s+/).filter(t => t && !suffixes.has(t));
+  } else {
+    const cleanTokens = s.replace(/[^A-Z0-9\s]/g, " ").trim().split(/\s+/).filter(t => t && !suffixes.has(t));
+    if (cleanTokens.length >= 2) {
+      surname = cleanTokens[cleanTokens.length - 1];
+      givenTokens = cleanTokens.slice(0, cleanTokens.length - 1);
+    } else if (cleanTokens.length === 1) {
+      surname = cleanTokens[0];
+    }
+  }
+
+  const firstGiven = givenTokens[0] || "";
+  const middleToken = givenTokens.length > 1 ? givenTokens[givenTokens.length - 1] : "";
+  const middleInitial = middleToken ? middleToken[0] : "";
+  const allTokens = [surname, ...givenTokens].filter(Boolean);
+
+  return {
+    raw: rawName,
+    normalized: s,
+    surname,
+    firstGiven,
+    middleInitial,
+    allTokens
+  };
+}
+
+function computeStringSimilarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return 1 - dp[m][n] / Math.max(m, n);
+}
+
+function matchStudentInRoster(rawFileName, rosterProfiles) {
+  const query = normalizeNameProfile(rawFileName);
+  if (!query.surname && !query.firstGiven) return null;
+
+  let bestMatch = null;
+  let bestScore = 0;
+
+  for (const cand of rosterProfiles) {
+    let score = 0;
+
+    if (query.normalized === cand.profile.normalized) {
+      score = 100;
+    } else if (query.surname === cand.profile.surname && query.firstGiven === cand.profile.firstGiven) {
+      if (query.middleInitial && cand.profile.middleInitial) {
+        score = query.middleInitial === cand.profile.middleInitial ? 98 : 88;
+      } else {
+        score = 94;
+      }
+    } else {
+      // Check surname + firstGiven similarity (handles minor spelling variants)
+      const surSim = computeStringSimilarity(query.surname, cand.profile.surname);
+      const firstSim = computeStringSimilarity(query.firstGiven, cand.profile.firstGiven);
+      if (surSim >= 0.85 && firstSim >= 0.85) {
+        score = Math.round((surSim * 0.55 + firstSim * 0.45) * 92);
+      } else {
+        // Token overlap check (handles reversed or multi-word given names)
+        const setA = new Set(query.allTokens.filter(t => t.length > 1));
+        const setB = new Set(cand.profile.allTokens.filter(t => t.length > 1));
+        if (setA.size >= 2 && setB.size >= 2) {
+          let shared = 0;
+          setA.forEach(tok => { if (setB.has(tok)) shared++; });
+          const overlapRatio = shared / Math.max(setA.size, setB.size);
+          if (overlapRatio >= 0.75) {
+            score = Math.round(overlapRatio * 90);
+          }
+        }
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestMatch = cand;
+    }
+  }
+
+  if (bestMatch && bestScore >= 80) {
+    return {
+      student: bestMatch.student,
+      confidence: bestScore >= 96 ? "Exact Match" : "Name Variant Match",
+      score: bestScore
+    };
+  }
+  return null;
+}
+
+function parseUniversalGradeSheetRows(rows, targetTerm, contextTitle) {
+  const portalSubjects = adviserSubjects;
+  const rosterProfiles = adviserRoster.map(st => ({
+    student: st,
+    profile: normalizeNameProfile(st.fullName)
+  }));
+
+  // Step 1: Detect the best subject header row in top 30 rows
+  let bestHeaderRowIdx = -1;
+  let bestSubjectCols = []; // [{ colIdx, subject, occurrence }]
+
+  for (let r = 0; r < Math.min(rows.length, 30); r++) {
+    const row = rows[r] || [];
+    const seenCounts = {};
+    const colsFound = [];
+
+    for (let c = 0; c < row.length; c++) {
+      const matchedSubj = resolveSubjectAlias(row[c], portalSubjects);
+      if (matchedSubj) {
+        seenCounts[matchedSubj] = (seenCounts[matchedSubj] || 0) + 1;
+        colsFound.push({ colIdx: c, subject: matchedSubj, occurrence: seenCounts[matchedSubj] });
+      }
+    }
+
+    if (colsFound.length > bestSubjectCols.length) {
+      bestSubjectCols = colsFound;
+      bestHeaderRowIdx = r;
+    }
+  }
+
+  // Fallback for Single-Subject Grade Sheets where Subject is in the title & column header is "Grade"/"Rating"
+  if (bestSubjectCols.length === 0) {
+    let titleSubject = null;
+    const titleTokens = [contextTitle, ...rows.slice(0, 8).flat()].join(" ");
+    for (const subj of portalSubjects) {
+      if (titleTokens.toLowerCase().includes(subj.toLowerCase())) {
+        titleSubject = subj;
+        break;
+      }
+    }
+    if (!titleSubject) {
+      for (let r = 0; r < Math.min(rows.length, 8); r++) {
+        for (let c = 0; c < (rows[r] || []).length; c++) {
+          const hit = resolveSubjectAlias(rows[r][c], portalSubjects);
+          if (hit) { titleSubject = hit; break; }
+        }
+        if (titleSubject) break;
+      }
+    }
+
+    if (titleSubject) {
+      for (let r = 0; r < Math.min(rows.length, 25); r++) {
+        const row = rows[r] || [];
+        const gradeCol = row.findIndex(cell => /^(grade|rating|final|score|term\s*[123]|q[123])$/i.test(String(cell || "").trim()));
+        if (gradeCol !== -1) {
+          bestHeaderRowIdx = r;
+          bestSubjectCols = [{ colIdx: gradeCol, subject: titleSubject, occurrence: 1 }];
+          break;
+        }
+      }
+    }
+  }
+
+  if (bestSubjectCols.length === 0) {
+    return {
+      matchedSubjects: [],
+      rows: [],
+      error: "No matching subject columns were detected in the file. Ensure the file contains subject headers matching your grade level."
+    };
+  }
+
+  // Step 2: If a subject appears multiple times (e.g. Term 1, Term 2, Term 3 blocks), pick the block matching targetTerm
+  const targetOccurrence = targetTerm === "term1" ? 1 : targetTerm === "term2" ? 2 : 3;
+  const selectedSubjectColMap = {}; // subject -> colIdx
+  const aboveHeaderRow = bestHeaderRowIdx > 0 ? (rows[bestHeaderRowIdx - 1] || []) : [];
+
+  portalSubjects.forEach(subj => {
+    const candidates = bestSubjectCols.filter(x => x.subject === subj);
+    if (candidates.length === 0) return;
+    if (candidates.length === 1) {
+      selectedSubjectColMap[subj] = candidates[0].colIdx;
+      return;
+    }
+
+    // Check group banner row right above header
+    const termRx = targetTerm === "term1" ? /term\s*1|q1|1st/i
+      : targetTerm === "term2" ? /term\s*2|q2|2nd/i
+      : /term\s*3|q3|3rd/i;
+
+    let picked = null;
+    for (const cand of candidates) {
+      for (let lookLeft = cand.colIdx; lookLeft >= Math.max(0, cand.colIdx - 8); lookLeft--) {
+        const bannerTxt = String(aboveHeaderRow[lookLeft] || "").trim();
+        if (bannerTxt) {
+          if (termRx.test(bannerTxt)) picked = cand;
+          break;
+        }
+      }
+      if (picked) break;
+    }
+
+    if (!picked) {
+      picked = candidates.find(c => c.occurrence === targetOccurrence) || candidates[0];
+    }
+    selectedSubjectColMap[subj] = picked.colIdx;
+  });
+
+  const matchedSubjects = portalSubjects.filter(s => selectedSubjectColMap[s] !== undefined);
+  const subjectColSet = new Set(Object.values(selectedSubjectColMap));
+
+  // Step 3: Identify Name Column(s) and optional LRN Column
+  const headerRow = rows[bestHeaderRowIdx] || [];
+  let lrnCol = -1;
+  let fullNameCol = -1;
+  let lastNameCol = -1;
+  let firstNameCol = -1;
+  let midNameCol = -1;
+
+  for (let c = 0; c < headerRow.length; c++) {
+    if (subjectColSet.has(c)) continue;
+    const h = String(headerRow[c] || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (h === "lrn" || h.includes("learner lrn") || h.includes("reference number")) lrnCol = c;
+    else if (h.includes("complete name") || h.includes("learner") || h.includes("student") || h === "name" || h.startsWith("name")) {
+      fullNameCol = c;
+    } else if (h === "last name" || h === "surname") {
+      lastNameCol = c;
+    } else if (h === "first name" || h === "given name") {
+      firstNameCol = c;
+    } else if (h.includes("middle")) {
+      midNameCol = c;
+    }
+  }
+
+  // Step 4: Parse every student data row below header row
+  const extractedRows = [];
+  const skipBannerRx = /^(male|female|male learners|female learners|total|section|general average|prepared by|checked by|approved by)/i;
+
+  for (let r = bestHeaderRowIdx + 1; r < rows.length; r++) {
+    const row = rows[r] || [];
+    if (!row.some(cell => String(cell || "").trim() !== "")) continue;
+
+    // Extract LRN if present
+    let fileLrn = "";
+    if (lrnCol !== -1 && row[lrnCol]) {
+      const digits = String(row[lrnCol]).replace(/\D/g, "");
+      if (/^\d{12}$/.test(digits)) fileLrn = digits;
+    } else {
+      for (let c = 0; c < row.length; c++) {
+        if (subjectColSet.has(c)) continue;
+        const digits = String(row[c] || "").replace(/\D/g, "");
+        if (/^\d{12}$/.test(digits)) { fileLrn = digits; break; }
+      }
+    }
+
+    // Extract Student Full Name
+    let rawName = "";
+    if (fullNameCol !== -1 && String(row[fullNameCol] || "").trim()) {
+      rawName = String(row[fullNameCol]).trim();
+    } else if (lastNameCol !== -1 && firstNameCol !== -1) {
+      const ln = String(row[lastNameCol] || "").trim();
+      const fn = String(row[firstNameCol] || "").trim();
+      const mn = midNameCol !== -1 ? String(row[midNameCol] || "").trim() : "";
+      if (ln || fn) rawName = `${ln}, ${fn}${mn ? " " + mn : ""}`.trim();
+    } else {
+      // Auto-detect text cell to the left of subject columns that looks like a person's name
+      for (let c = 0; c < row.length; c++) {
+        if (subjectColSet.has(c)) continue;
+        const txt = String(row[c] || "").trim();
+        if (txt.length >= 4 && /[a-zA-Z]{2,}/.test(txt) && !/^\d+$/.test(txt) && !/^(male|female|m|f)$/i.test(txt)) {
+          rawName = txt;
+          break;
+        }
+      }
+    }
+
+    if (!rawName || skipBannerRx.test(rawName) || /^\d+(\.\d+)?$/.test(rawName)) continue;
+
+    // Extract grades for matched subjects
+    const gradesBySubject = {};
+    let validGradeCount = 0;
+    matchedSubjects.forEach(subj => {
+      const colIdx = selectedSubjectColMap[subj];
+      const rawVal = row[colIdx];
+      if (rawVal !== "" && rawVal !== null && rawVal !== undefined) {
+        const cleanedNum = Number(String(rawVal).replace(/[^\d.]/g, ""));
+        if (!isNaN(cleanedNum) && cleanedNum >= 0 && cleanedNum <= 100 && String(rawVal).trim() !== "") {
+          gradesBySubject[subj] = Math.round(cleanedNum);
+          validGradeCount++;
+        }
+      }
+    });
+
+    if (validGradeCount === 0) continue;
+
+    // Match by LRN first (if present), otherwise match by Full Name
+    let matchResult = null;
+    if (fileLrn) {
+      const lrnStudent = adviserRoster.find(s => s.lrn === fileLrn);
+      if (lrnStudent) {
+        matchResult = { student: lrnStudent, confidence: "Exact Match (LRN)", score: 100 };
+      }
+    }
+    if (!matchResult) {
+      matchResult = matchStudentInRoster(rawName, rosterProfiles);
+    }
+
+    extractedRows.push({
+      fileName: rawName,
+      matchedLrn: matchResult ? matchResult.student.lrn : "",
+      matchedStudentName: matchResult ? matchResult.student.fullName : "",
+      confidence: matchResult ? matchResult.confidence : "Unmatched Name",
+      gradesBySubject
+    });
+  }
+
+  return {
+    matchedSubjects,
+    rows: extractedRows,
+    error: extractedRows.length === 0
+      ? "Matched subject columns, but no student rows with numeric grades (0–100) were found below the header."
+      : null
+  };
+}
+
+function renderGradesImportPreview(preview) {
+  const statusBox = document.getElementById("gradesImportStatus");
+  const subjBox = document.getElementById("matchedSubjectsSummary");
+  const wrap = document.getElementById("gradesPreviewWrapper");
+  const gridBtn = document.getElementById("applyGridOnlyBtn");
+  const pubBtn = document.getElementById("confirmGradesImportBtn");
+
+  if (preview.error) {
+    statusBox.className = "alert-error";
+    statusBox.textContent = preview.error;
+    statusBox.classList.remove("hidden");
+    subjBox.classList.add("hidden");
+    wrap.classList.add("hidden");
+    gridBtn.classList.add("hidden");
+    pubBtn.classList.add("hidden");
+    return;
+  }
+
+  const targetTerm = document.getElementById("importTargetTermSelect").value;
+  const termLabel = targetTerm.toUpperCase().replace("TERM", "Term ");
+  const matchedCount = preview.rows.filter(r => r.matchedLrn !== "").length;
+
+  subjBox.innerHTML =
+    `<strong>Target: ${termLabel}</strong> &bull; Matched <strong>${preview.matchedSubjects.length}</strong> subject(s): ` +
+    preview.matchedSubjects.map(s => `<span class="subj-chip">${escapeHtml(s)}</span>`).join("");
+  subjBox.classList.remove("hidden");
+
+  const sortedRoster = [...adviserRoster].sort((a, b) => a.fullName.localeCompare(b.fullName));
+  const rosterOptionsHtml = `<option value="">-- Unmatched (Select Student) --</option>` +
+    sortedRoster.map(st => `<option value="${st.lrn}">${escapeHtml(st.fullName)} (${st.lrn})</option>`).join("");
+
+  document.getElementById("gradesPreviewHead").innerHTML = `
+    <tr>
+      <th style="width:36px;"><input type="checkbox" id="gradesImportSelectAll" checked onchange="toggleAllGradesImportRows(this.checked)" /></th>
+      <th>File Student Full Name</th>
+      <th>Matched Portal Student</th>
+      <th>Match Status</th>
+      ${preview.matchedSubjects.map(s => `<th style="text-align:center;">${escapeHtml(s)}</th>`).join("")}
+    </tr>
+  `;
+
+  document.getElementById("gradesPreviewBody").innerHTML = preview.rows.map((row, idx) => {
+    const isMatched = Boolean(row.matchedLrn);
+    const badgeClass = isMatched ? "advancing" : "emerging";
+
+    return `
+      <tr>
+        <td><input type="checkbox" class="grades-import-cb" data-idx="${idx}" ${isMatched ? "checked" : ""} /></td>
+        <td><strong>${escapeHtml(row.fileName)}</strong></td>
+        <td>
+          <select class="student-match-select" data-idx="${idx}" onchange="handleManualStudentMatchChange(${idx}, this.value)">
+            ${rosterOptionsHtml}
+          </select>
+        </td>
+        <td><span id="grade-match-badge-${idx}" class="pill ${badgeClass}">${escapeHtml(row.confidence)}</span></td>
+        ${preview.matchedSubjects.map(subj => {
+          const val = row.gradesBySubject[subj];
+          return `<td style="text-align:center;font-weight:700;">${val !== undefined ? val : "—"}</td>`;
+        }).join("")}
+      </tr>
+    `;
+  }).join("");
+
+  // Set selected option for each row dropdown
+  preview.rows.forEach((row, idx) => {
+    const sel = document.querySelector(`.student-match-select[data-idx="${idx}"]`);
+    if (sel && row.matchedLrn) sel.value = row.matchedLrn;
+  });
+
+  statusBox.className = "alert-success";
+  statusBox.textContent = `Ready to import grades for ${matchedCount} of ${preview.rows.length} detected learner(s) into ${termLabel}.`;
+  statusBox.classList.remove("hidden");
+
+  wrap.classList.remove("hidden");
+  gridBtn.classList.remove("hidden");
+  pubBtn.classList.remove("hidden");
+}
+
+function handleManualStudentMatchChange(rowIdx, selectedLrn) {
+  if (!parsedGradeImportPreview || !parsedGradeImportPreview.rows[rowIdx]) return;
+  const row = parsedGradeImportPreview.rows[rowIdx];
+  const badge = document.getElementById(`grade-match-badge-${rowIdx}`);
+  const cb = document.querySelector(`.grades-import-cb[data-idx="${rowIdx}"]`);
+
+  if (selectedLrn) {
+    const st = adviserRoster.find(s => s.lrn === selectedLrn);
+    row.matchedLrn = selectedLrn;
+    row.matchedStudentName = st ? st.fullName : "";
+    row.confidence = "Manual Pair";
+    if (badge) { badge.className = "pill benchmarking"; badge.textContent = "Manual Pair"; }
+    if (cb) cb.checked = true;
+  } else {
+    row.matchedLrn = "";
+    row.matchedStudentName = "";
+    row.confidence = "Unmatched Name";
+    if (badge) { badge.className = "pill emerging"; badge.textContent = "Unmatched Name"; }
+    if (cb) cb.checked = false;
+  }
+}
+
+function toggleAllGradesImportRows(checked) {
+  document.querySelectorAll(".grades-import-cb").forEach(cb => cb.checked = checked);
+}
+
+async function applyImportedGrades(shouldPublishNow) {
+  if (!parsedGradeImportPreview) return;
+
+  const targetTerm = document.getElementById("importTargetTermSelect").value;
+  const selectedRows = [];
+  document.querySelectorAll(".grades-import-cb:checked").forEach(cb => {
+    const row = parsedGradeImportPreview.rows[Number(cb.dataset.idx)];
+    if (row && row.matchedLrn) selectedRows.push(row);
+  });
+
+  const statusBox = document.getElementById("gradesImportStatus");
+  if (selectedRows.length === 0) {
+    statusBox.className = "alert-error";
+    statusBox.textContent = "Please select at least one matched student row to import.";
+    statusBox.classList.remove("hidden");
+    return;
+  }
+
+  let cellsApplied = 0;
+  selectedRows.forEach(row => {
+    Object.entries(row.gradesBySubject).forEach(([subj, score]) => {
+      const key = `${row.matchedLrn}|${subj.toLowerCase()}`;
+      if (!pendingEdits[key]) {
+        const existing = adviserRecords.find(
+          r => r.lrn === row.matchedLrn && r.subject.toLowerCase() === subj.toLowerCase()
+        );
+        pendingEdits[key] = {
+          rowIndex: existing ? existing.rowIndex : 0,
+          lrn: row.matchedLrn,
+          subject: subj,
+          term1: existing ? existing.term1 : "",
+          term2: existing ? existing.term2 : "",
+          term3: existing ? existing.term3 : ""
+        };
+      }
+      pendingEdits[key][targetTerm] = score;
+      cellsApplied++;
+    });
+  });
+
+  persistLocalDraft();
+  closeGradesImportModal();
+
+  // Switch active term tab to the imported term so the teacher immediately sees the reflected grades
+  activeAdviserTerm = targetTerm;
+  document.querySelectorAll("#adviserDashboard .tab-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.term === targetTerm);
+  });
+  updateConsolidatedHeaderTitle();
+  renderConsolidatedMatrix();
+
+  if (shouldPublishNow) {
+    await saveAdviserGrades();
+  } else {
+    const termLabel = targetTerm.toUpperCase().replace("TERM", "Term ");
+    showAdviserAlert(
+      `Loaded ${cellsApplied} grade(s) for ${selectedRows.length} learner(s) into ${termLabel}. Review highlighted cells and click "Save & Publish Grades".`,
+      "alert-success"
+    );
+  }
+}
+
+/* =========================================================
    BULK SECTION LOGIN SLIPS SELECTOR (8 PER A4 BOND PAPER)
    ========================================================= */
 function openBulkSlipsSelectorModal() {
@@ -1431,9 +2327,6 @@ function copyAllSF1Credentials() {
   });
 }
 
-/**
- * Downloads a standalone, offline-ready HTML file sized strictly at 8 slips per A4 bond paper
- */
 function downloadA4PrintableHTML() {
   if (!latestIssuedSlips.length) return;
   const portalUrl = `${window.location.origin}${window.location.pathname}`;
@@ -1533,20 +2426,14 @@ function downloadA4PrintableHTML() {
   URL.revokeObjectURL(url);
 }
 
-/**
- * Downloads an Excel workbook with:
- *  1) A4_8Up_Print_Slips (2 columns x 4 rows per A4 page ready for Ctrl+P)
- *  2) Master_Credentials_List (tabular list)
- */
 function downloadSF1CredentialsExcel() {
   if (!latestIssuedSlips.length) return;
   const portalUrl = `${window.location.origin}${window.location.pathname}`;
   const secName = (latestIssuedSlips[0].section || "Section").replace(/\s+/g, "_");
 
-  // Sheet 1: 8-Up A4 Grid (2 columns x 4 slip blocks per A4 page)
   const gridAoa = [];
   const rowBreaks = [];
-  const rowsPerSlip = 6; // 5 content lines + 1 spacer row per slip -> 4 slips = 24 rows per A4 page
+  const rowsPerSlip = 6;
 
   for (let i = 0; i < latestIssuedSlips.length; i += 2) {
     const left = latestIssuedSlips[i];
@@ -1577,7 +2464,7 @@ function downloadSF1CredentialsExcel() {
       "",
       right ? `Portal: ${portalUrl}` : ""
     ]);
-    gridAoa.push(["", "", ""]); // Cut spacer row
+    gridAoa.push(["", "", ""]);
 
     const pairIndex = (i / 2) + 1;
     if (pairIndex % 4 === 0 && i + 2 < latestIssuedSlips.length) {
@@ -1594,7 +2481,6 @@ function downloadSF1CredentialsExcel() {
     });
   }
 
-  // Sheet 2: Master Tabular List
   const listAoa = [
     ["BINOWANG NATIONAL HIGH SCHOOL — BSAP LEARNER LOGIN CREDENTIALS"],
     ["CONFIDENTIAL: Distribute individual slips to learners only. Passwords are encrypted in the database."],
@@ -1791,7 +2677,7 @@ function showAdviserAlert(msg, cssClass) {
   box.className = cssClass;
   box.textContent = msg;
   box.classList.remove("hidden");
-  setTimeout(() => box.classList.add("hidden"), 5000);
+  setTimeout(() => box.classList.add("hidden"), 5500);
 }
 
 /* =========================================================
